@@ -1,9 +1,9 @@
 ---
 title: "Volume Cropper"
-subtitle: "User guide — version 0.23.3 (beta)"
+subtitle: "User guide, version 0.23.4 (beta)"
 author: "Designed and tested by Matthew Benton (EMBL). The code and this guide
   were written entirely by Claude Opus 5.5 (Anthropic), effort level “xhigh”,
-  in Claude Code for Visual Studio Code, 21 October – 28 November 2026."
+  in Claude Code for Visual Studio Code, 21 October to 30 November 2026."
 lang: en
 ---
 
@@ -38,44 +38,54 @@ What it does for you:
 
 The source image is only ever read, never changed.
 
-**This is a beta version**, for testing within the group. Please report
-problems and wishes to the maintainer: what you did, what you expected,
-and what happened. A screenshot of the window and of the terminal window
-(see *Installing it*) helps most.
+**This is a beta version.** Please report problems and wishes (see
+*Getting help*): what you did, what you expected, and what happened. A
+screenshot of the window and of the terminal window (see *Installing it*)
+helps most.
 
 **In this guide**, `<tool folder>` is the folder that holds Volume Cropper
-(with `volume_cropper.bat`, `volume_cropper.sh` and the `env` folder): a
-shared copy on your group's network drive, if your group keeps one, or
-your own copy (see *Your own copy*), for example one downloaded from the
-tool's GitHub repository. `<image>.zarr` is an image to crop, and
-`<output folder>` a folder of your own for the results.
+(with `volume_cropper.bat`, `volume_cropper.sh` and the `env` folder): the
+folder you downloaded (see *Installing it*), or a shared copy, if your
+group keeps one on a network drive (see *A shared copy for a group*).
+`<image>.zarr` is an image to crop, and `<output folder>` a folder of your
+own for the results.
 
 # Installing it
 
-You install one thing yourself: a conda **environment**, a self-contained
-set of Python packages. The command below creates an environment called
+Volume Cropper is not installed like a program: you download its folder
+and create one conda **environment**, a self-contained set of Python
+packages. The command below creates an environment called
 **`volume_cropper`**, with the Python version and the packages (napari and
 its helpers, in fixed versions) listed in the tool's file
 `env/environment.yml`. Nothing else on your computer changes, and the
-launcher switches to this environment by itself. The tool itself stays in
-`<tool folder>` on the network drive, so everyone uses the current version
-(you can also keep a copy of your own: see *Your own copy*). Installing
-takes 5 to 15 minutes and about 3 GB of disk space, once.
+launcher switches to this environment by itself. Installing takes 5 to 15
+minutes and about 3 GB of disk space, once.
 
 **You need:**
 
-- access to `<tool folder>` and to your images;
 - **conda**: Miniforge, Miniconda or Anaconda. If you have none, install
-  Miniforge from <https://github.com/conda-forge/miniforge> ("just for me"
-  is fine).
+  Miniforge (<https://github.com/conda-forge/miniforge>). On Windows, run
+  its installer ("just for me" is fine). On Mac and Linux, type in a
+  terminal
 
-Please don't change or add files in `<tool folder>`; tell the tool's
-maintainer about problems and wishes.
+  ```
+  curl -L -O "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+  bash Miniforge3-$(uname)-$(uname -m).sh
+  ```
+
+  and accept the licence and the suggested folder; when it asks whether to
+  initialize conda, the default answer (no) is fine.
+- **the tool folder**: on the tool's GitHub page, <https://github.com/matthewabenton/volume-cropper>, click the green
+  **Code** button, then **Download ZIP**, and unzip the file into a folder
+  of your own, for example your Documents folder (with git:
+  `git clone https://github.com/matthewabenton/volume-cropper.git`). The unzipped folder is `<tool folder>`. If your
+  group keeps a shared copy, use that instead (see *A shared copy for a
+  group*).
 
 ## Windows
 
-1. **Find the tool folder** in File Explorer (a shared copy is on the
-   network drive). Note its path: click the address bar to see it.
+1. **Find the tool folder** in File Explorer (the folder you unzipped, or
+   a shared copy). Note its path: click the address bar to see it.
 2. **Create the environment (once).** From the Start menu, open
    **Miniforge Prompt** (or **Anaconda Prompt**) and type:
 
@@ -106,9 +116,10 @@ maintainer about problems and wishes.
 Volume Cropper needs macOS 11 (Big Sur) or newer, on Apple Silicon or Intel
 Macs (the version of Qt, which draws the windows, needs it).
 
-1. **Connect to the drive** that holds the tool folder, as you usually do
-   (Finder → *Go* → *Connect to Server…*; your IT department can tell you the
-   address). The folder then appears under `/Volumes/…`.
+1. **Find the tool folder** in Finder (the folder you unzipped). For a
+   shared copy on a network drive, connect to the drive as you usually do
+   (Finder → *Go* → *Connect to Server…*); the folder then appears under
+   `/Volumes/…`.
 2. **Create the environment (once).** Open **Terminal** (Applications →
    Utilities). Check that conda works by typing `conda --version`. If you see
    "command not found", type `source ~/miniforge3/etc/profile.d/conda.sh`
@@ -122,19 +133,17 @@ Macs (the version of Qt, which draws the windows, needs it).
    (Double-clicking `volume_cropper.sh` does not start it on a Mac; start
    it from Terminal like this.)
 
-Please report how Volume Cropper works for you on a Mac.
+## Linux (including remote desktops)
 
-## Linux (including BARD)
-
-On BARD (EMBL's remote Linux desktop) and the cluster, a shared copy has a
-Linux path of its own: there the network drive appears under another
-folder than on Windows or a Mac.
+On a remote Linux desktop or a cluster, a network drive appears under a
+Linux path of its own, not under the drive letter or `/Volumes/…` folder
+it has on Windows or a Mac.
 
 1. **Conda (once):** if `conda --version` says "command not found" and you
-   have no conda yet, run Miniforge's Linux installer in a terminal and
-   answer **no** when it asks about `conda init`. On BARD your home
-   folder has limited space; the BARD documentation explains where to
-   keep environments instead.
+   have no conda yet, run Miniforge's Linux installer in a terminal (see
+   *You need* above) and answer **no** when it asks about `conda init`.
+   On a shared Linux computer your home folder may have little space:
+   ask its administrators where to keep conda environments.
 2. **Create the environment (once):** type
    `source ~/miniforge3/etc/profile.d/conda.sh` (or the folder of your
    conda), then
@@ -146,7 +155,8 @@ folder than on Windows or a Mac.
    after that, `bash ~/scripts/volume_cropper.sh` starts it.
 
 **Drawing on remote desktops:** napari draws with OpenGL, and Qt's usual
-way of setting it up fails on BARD ("Could not initialize GLX"). The
+way of setting it up fails on some remote Linux desktops, for example
+EMBL's BARD ("Could not initialize GLX"). The
 launcher therefore picks a way that works and prints which one it used:
 `vgl` (VirtualGL, on desktops with a graphics card) or `egl` (drawing on
 the processor, so 3D is slower). That line is normal. To force one, start
@@ -169,10 +179,13 @@ type `conda activate volume_cropper`, then `cd ` (with a space), drag the
 tool folder into the window and press Enter; then type
 `python -m volume_cropper` and press Enter.
 
-**Updates:** started from the network drive, nothing to do: you get the
-current version every time you start it (your own copy you update
-yourself, see below). If the environment ever needs updating, you will be
-told the command. **Removing it:** `conda env remove -n volume_cropper`.
+**Updates:** download the new version as above and use its folder instead
+of the old one (with git: `git pull` in the tool folder). The window's
+title shows your version, and `docs/CHANGELOG.md` lists what changed. A
+shared copy is updated for everyone by whoever looks after it. If the
+environment ever needs updating, the patch notes give the command.
+**Removing it:** `conda env remove -n volume_cropper`, then delete the
+tool folder.
 
 **Updating from version 0.8.1 or earlier (once):** version 0.17.0 reads
 microscope files (LIF, CZI, ND2, OIR) with a few new packages. Add them to
@@ -186,62 +199,41 @@ conda env update -n volume_cropper -f "<tool folder>/env/environment.yml"
 Without them, everything else works; opening such a file then says which
 command to run.
 
-## Your own copy (optional)
+## A shared copy for a group (optional)
 
-Usually you start Volume Cropper from the tool folder on the network
-drive, and always have the current version. You can also keep a copy of
-your own on your computer. It
+A group can keep one tool folder on a network drive and start it from
+there, so that everyone uses the same, current version.
 
-- stays at one version, for example through a project, while the shared
-  copy is updated (each crop records the version that made it);
-- works without the network drive, for example on a laptop with the
-  images on its own disk.
+- **Setting it up:** download the tool folder (or `git clone` it) into a
+  folder on the drive that everyone can read, and update it there when a
+  new version comes out. The demo images (see *A first crop in five
+  minutes*) can go into a folder next to it, for everyone to practise on.
+- **Using it:** each person installs conda and creates the environment
+  once, with the shared copy's `env/environment.yml`, then starts the
+  shared copy's launcher (on Windows, a desktop shortcut to its
+  `volume_cropper.bat` is handy). Please don't change or add files in a
+  shared copy; your own settings are kept for you, never in the tool
+  folder.
+- **A copy of your own as well:** to stay at one version, for example
+  through a project, or to work without the drive, copy the whole tool
+  folder into a folder of your own (copy it, don't move it: others use it
+  too) and start it from there. The environment stays the same, and each
+  crop records the version that made it. A copy does not read images
+  faster: that depends on where the images are.
+- **The notebook** (see *Large crops*): the notebook in a tool folder's
+  `examples` folder finds that tool folder by itself. A copy of the
+  notebook kept elsewhere must be told where the tool is: set `TOOL_DIR`
+  in its first code cell, for example `TOOL_DIR = "<tool folder>"`; on
+  Windows, write the path with `/` instead of `\`.
 
-It does not read images faster: that depends on where the images are. And
-you update it yourself.
-
-1. **Copy the tool folder** (copy it, don't move it: others use it too):
-   the whole folder `volume_cropper`, not single files, into a folder of
-   your own, for example your Documents folder.
-   - Windows: in File Explorer, right-click the folder `volume_cropper` →
-     *Copy*, then right-click in your folder → *Paste*.
-   - Mac: in Finder, drag the folder `volume_cropper` from the network
-     drive into your folder (between drives, Finder copies).
-   - Linux: `cp -r <tool folder> ~/volume_cropper`. On BARD and the
-     cluster the network drive is close by, so the shared copy is usually
-     the better choice there.
-
-   The folder is about 13 MB; over the network, copying takes a minute or
-   two. To practise without the network, copy the folder
-   `volume_cropper_demo_data` (about 150 MB) as well.
-2. **The environment stays the same.** If you have created
-   `volume_cropper` already, there is nothing to do; if not, create it as
-   above, with the `environment.yml` of your copy.
-3. **Start it from your copy:** double-click `volume_cropper.bat` in your
-   copy (make a new desktop shortcut from it, and delete the old one,
-   which starts the shared copy), or on Mac and Linux type
-   `bash <your copy>/volume_cropper.sh`. Everything in this guide then
-   works the same, with your copy as `<tool folder>`.
-4. **The notebook** (see *Large crops*): the notebook in your copy's
-   `examples` folder finds your copy by itself. A copy of the notebook kept
-   elsewhere must be told where the tool is: set `TOOL_DIR` in its first
-   code cell to your copy, for example `TOOL_DIR = "<your copy>"`; on
-   Windows, write the path with `/` instead of `\`.
-5. **Updating:** the window's title shows your version (e.g. "Volume
-   Cropper 0.17.0"); `docs/CHANGELOG.md` in the shared tool folder lists the
-   versions and what changed. To update, close Volume Cropper, delete your
-   copy (or rename it, to keep the old version) and copy the folder again.
-   If the changes say that the environment needs updating, they give the
-   command.
-
-When you report a problem, please say that you use your own copy, and
-which version.
+When you report a problem, please say which copy and which version you
+use.
 
 ## In napari's own window (optional plugin)
 
 Volume Cropper can also be started from napari's menus, for example to
-crop images you opened in napari with another reader. This is for use
-within the group (it is not on napari's plugin website).
+crop images you opened in napari with another reader. It is not on
+napari's plugin website (the napari hub): install it from the tool folder.
 
 - **Install it once** into the `volume_cropper` environment: double-click
   `install_napari_plugin.bat` in the tool folder (Windows), or type
@@ -250,7 +242,8 @@ within the group (it is not on napari's plugin website).
   Nothing is downloaded and nothing is written into the tool folder; later
   versions reach the plugin without installing again. `--uninstall-plugin`
   removes it.
-- **Start napari:** `conda activate volume_cropper`, then `napari` (on BARD:
+- **Start napari:** `conda activate volume_cropper`, then `napari` (on remote
+  Linux desktops:
   `bash <tool folder>/volume_cropper.sh --napari`, which sets up drawing as
   for the tool).
 - **In napari:** *Plugins › Volume Cropper* opens a small panel: *Crop the
@@ -272,20 +265,19 @@ within the group (it is not on napari's plugin website).
 You can try it directly on your own data, or practise first on a small
 synthetic image: `embryo_tissue_demo.zarr` (six embryo-like objects packed
 in tissue, 0.8 × 1.0 × 1.0 mm, three channels: nuclei, membranes and a
-marker), in the folder `volume_cropper_demo_data`, which a shared copy
-keeps next to the tool folder (without one, see below). The same
-folder holds a synthetic **time-lapse**, `embryo_timelapse_demo.zarr`: an
-embryo's trunk and tail over 12 timepoints (15 min apart), drifting and
-turning while somites form, with a small gastruloid beside it, to try
-time-lapses and the *Autocropper* (its values are rounded to multiples of
-16, which keeps it small, about 55 MB).
+marker). A second one is a synthetic **time-lapse**,
+`embryo_timelapse_demo.zarr`: an embryo's trunk and tail over 12
+timepoints (15 min apart), drifting and turning while somites form, with a
+small gastruloid beside it, to try time-lapses and the *Autocropper* (its
+values are rounded to multiples of 16, which keeps it small, about 55 MB).
 
-Without a shared copy, make both demo images yourself, with the scripts in
-the tool's `dev` folder: in a terminal, activate the `volume_cropper`
-environment and type
+Make both demo images once, with the scripts in the tool's `dev` folder:
+in Miniforge Prompt (Windows) or a terminal (Mac and Linux), type
+`conda activate volume_cropper`, then
 `python <tool folder>/dev/make_demo_embryos.py <demo folder>` and
 `python <tool folder>/dev/make_demo_embryo_timelapse.py <demo folder> --step 16`
-(a few minutes together; `<demo folder>` is a new folder of your own).
+(a few minutes together; `<demo folder>` is a new folder of your own). A
+group's shared copy may keep them in a folder next to the tool folder.
 
 1. **Open…** (top right) and choose the `.zarr` folder. In the *What to
    load* dialog, press **Load** (for the demo everything is small; for
@@ -311,7 +303,7 @@ its description in a second or two, and lets you choose what to read.
 
 - **Channels shown.** Unticked channels are not read until you tick them
   under *Channels*.
-- **Region.** A from–to range per axis: z, y and x in µm, time in
+- **Region.** A range per axis (from and to): z, y and x in µm, time in
   timepoints (time-lapse images are experimental, see *Time-lapse
   images*). Nothing outside it is read. Next to each range the dialog
   shows what will be loaded: the range is widened slightly, to whole voxels
@@ -464,7 +456,7 @@ the measured ones. Open the tile scan itself for measured values.
 
 On real tile scans with tiles of 512 and 1024 pixels, the tiles were
 placed within a few pixels of LAS X's own placement. For overview scans with
-very small tiles (64–128 pixels, overlaps a few pixels wide), the two
+very small tiles (64 to 128 pixels, overlaps a few pixels wide), the two
 differed by several pixels, and neither could be checked well: treat such
 stitched overviews as approximate.
 
@@ -497,7 +489,7 @@ lines show where the other views' planes cut it.
   changing the number fields it passes (click into a field to change it
   with the wheel).
 - **Settings…** (top right of the panel) keeps your own choices between
-  sessions (for you only, never in the shared tool folder): which parts are
+  sessions (for you only, never in the tool folder): which parts are
   open, *Compress TIFFs*, *Link zoom/pan*, *exact level*, napari's layer
   panels, the memory cache, whether Volume Cropper's own helper layers
   (region lines, crosshairs, preview, shading) are listed in napari's layer
@@ -595,7 +587,7 @@ lines show where the other views' planes cut it.
   - *slab around the slice*: a thickness you choose, centred on each
     view's slice. Move the slider to move the slab: objects lying on top of
     each other can then be told apart;
-  - *chosen ranges*: a from–to range per view (*here* buttons take the
+  - *chosen ranges*: a range per view, from and to (*here* buttons take the
     crosshair position).
 
   In 3D, *slice planes* outlines what is projected. The tool asks before
@@ -843,7 +835,7 @@ Each crop is then checked against the source ("checked OK"): the position
 and voxel size of every level, the format, and the voxels of a few sample
 blocks per level (a spot check, not every voxel). The result is stored in
 the crop's record. If the check fails, the crop is kept and a message says
-what differs; please send it to the maintainer. Blocks
+what differs; please report it (see *Getting help*). Blocks
 that lie entirely outside the outlines are not written at all (they read as
 0), so masked crops also take less space. The crop's metadata record the
 source, the region, its polygons, and the software version; a crop of a
@@ -882,7 +874,7 @@ crop in a new window*), its position, and that the object stays inside
 the region at every timepoint.
 
 All four views share one time slider. *What to load* can load only some
-timepoints (a from–to range), which makes opening and moving faster.
+timepoints (a range, from and to), which makes opening and moving faster.
 
 - **A range of timepoints:** a crop region covers all timepoints unless
   you set its *t* fields (under *Ranges*). They count timepoints 1, 2, 3 …
@@ -1083,7 +1075,7 @@ letters). Outlines in the CSV are applied there too.
 | "Could not activate the conda environment" | The environment was not created completely: run the `conda env create` command again and look for an error at its end. |
 | `conda env create` stops with an error | Check the network connection and the free disk space (about 3 GB), then run it again. If it says that the environment exists already, remove it first: `conda env remove -n volume_cropper`. |
 | An image is refused: it "names other files", names a file "outside the experiment's folder" or "outside its folder", or has an axis Volume Cropper does not accept | A safety rule (0.23.0): a file that names files elsewhere could make Volume Cropper read them, or make Windows connect to another computer and send it your login. Keep all the files of a multi-file image or a Leica experiment together in its folder; for anything else, ask whoever made the file. |
-| The tool folder or an image "does not exist" or cannot be found | The network drive is not connected: open it in File Explorer (Windows) or connect it in Finder (Mac), then try again. |
+| The tool folder or an image "does not exist" or cannot be found | Check the path. If it is on a network drive, the drive may not be connected: open it in File Explorer (Windows) or connect it in Finder (Mac), then try again. |
 | "… already exists" when cropping | A crop of this region is in the output folder already. Tick *Overwrite earlier crops* to replace it, or rename the region. |
 | "… would be saved under the same file name" | Two crop regions have names that become the same file name (spaces, punctuation and upper/lower case don't count). Rename one of them. |
 | The 3D view stays empty | It shows nothing until *3D view* is ticked and its volume has been read (watch the line under the image summary). On a remote desktop, try starting with `VOLUME_CROPPER_GL=egl` (see *Linux*). |
@@ -1094,7 +1086,7 @@ letters). Outlines in the CSV are applied there too.
 | "… is a compressed zip file: … slower" | The zip compresses the image a second time (as Windows' *Compressed (zipped) folder* does). It works; for speed, crop the whole image once (one region over all of it) into an `.ozx` and work from that. |
 | "… is an unfinished crop" | Making that crop was interrupted. Crop the region again with *Overwrite earlier crops*. |
 | "… have no type ('space', 'time' or 'channel')" | The image's metadata do not say which axis is which. Convert it again, for example with eubi-bridge. |
-| The window closes or shows an error | Take a screenshot of the terminal window (Windows: the black window; Mac/Linux: Terminal), including the last lines, and send it to the maintainer. On Windows it then says "Volume Cropper stopped with exit code …". |
+| The window closes or shows an error | Take a screenshot of the terminal window (Windows: the black window; Mac/Linux: Terminal), including the last lines, and report it (see *Getting help*). On Windows it then says "Volume Cropper stopped with exit code …". |
 | Opening is slow | Opening takes about as long as reading what *What to load* estimates. Over Wi-Fi a large image can take minutes; a network cable is usually much faster. Load fewer channels or a smaller region, and keep the 3D view off until you need it. |
 | The views look coarse | They show a coarse level when zoomed out; zoom in or choose a 2D level. Crops are always full resolution. |
 | Objects lie on top of each other in a projection | Project through a *slab around the slice* (and move the slider) or *chosen ranges* instead of the whole depth. |
@@ -1113,6 +1105,15 @@ letters). Outlines in the CSV are applied there too.
 | Outlines of neighbouring regions overlap | Choose *Outline: per slice*: the parts of a split get outlines per slice that meet at the contact. Silhouettes reach through the whole depth, so for objects touching at an angle they overlap. |
 | The Autocropper finds the object at only some timepoints | It is lost where it fades or moves further than its own size between frames (following goes on after such timepoints). Check the region's t range and the seed table; add a seed at a timepoint where it was lost, or draw the region by hand. |
 | A moving region "cannot have polygons that stay in place" | Polygons drawn by hand are for regions that stay in place: press *Fix in place* first. |
+
+# Getting help
+
+Please report problems, questions and wishes as an issue on the tool's
+GitHub page, <https://github.com/matthewabenton/volume-cropper/issues>. Say what you did, what you expected and what
+happened, which version you use (the window's title shows it), on which
+operating system, and whether you start it from a shared copy. A
+screenshot of the window and of the terminal window, including its last
+lines, helps most.
 
 # Keys and mouse
 

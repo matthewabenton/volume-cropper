@@ -1,5 +1,5 @@
 ---
-title: "Volume Cropper 0.23.3"
+title: "Volume Cropper 0.23.4"
 subtitle: "What has not been tested yet (30 November 2026)"
 lang: en
 ---
@@ -8,8 +8,8 @@ Volume Cropper is checked by about 290 automatic tests and by scripted runs
 of the real window, on **synthetic images** made for the purpose (with
 known true answers). Some parts have also been used on real data (see the
 end). Everything below has **not** been tried yet, or only partly. If you
-use one of these, please check the result and tell the maintainer how it
-went, also when it worked.
+use one of these, please check the result and report how it went (an
+issue on the tool's GitHub page), also when it worked.
 
 # Computers
 
@@ -19,7 +19,7 @@ went, also when it worked.
   on the cluster and the notebook on the JupyterHub (22 November 2026);
   0.21.0's command (`volume_cropper/core.py`) and the moved notebook
   have been run on Windows only.
-- **Several people** using the shared copy at the same time.
+- **Several people** using one shared copy at the same time.
 - **`volume_cropper.sh --napari`** (napari itself with the plugin):
   since 0.23.3 it starts napari through `start_napari.py`, with the
   fix for desktops without a graphics card; run on Windows only (the
@@ -33,7 +33,7 @@ went, also when it worked.
   another program (ngff_zarr 0.43) and on two public `.ozx` examples, but
   not yet on real lightsheet data, not on large crops (several GB; the
   ZIP64 format for files over 4 GB was only checked on small files), and
-  not for reading speed over the network drive (only on a local disk,
+  not for reading speed over a network drive (only on a local disk,
   where the zip read faster than the folder). Real 0.6 images may still
   be labelled `0.6.dev4` by their writer; such crops keep that label,
   which the official 0.6 checker does not accept (nor the source).

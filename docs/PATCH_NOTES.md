@@ -1,11 +1,23 @@
 ---
-title: "Volume Cropper 0.23.3"
+title: "Volume Cropper 0.23.4"
 subtitle: "Patch notes: what is new since 0.8.1 (beta, 30 November 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.23.4 (30 November 2026): a README and a guide for anyone
+
+Nothing changes in the tool itself.
+
+- **README:** written for everyone who finds Volume Cropper on GitHub,
+  with a step-by-step installation for beginners and a five-minute
+  quick start.
+- **User guide (`USER_GUIDE_0234.pdf`):** installing starts from the
+  download on GitHub, a shared copy on a network drive is described as
+  an option for groups, and problems and wishes go to the tool's GitHub
+  page (new chapter *Getting help*).
 
 # 0.23.3 (30 November 2026): drawing on BARD without a graphics card
 

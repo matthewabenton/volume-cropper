@@ -3,6 +3,30 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.23.4 (2026-11-30, beta)
+
+Documents only (the tool works exactly as 0.23.3): the README and the
+user guide written for anyone, not for one group (the user's wish,
+after the public release).
+
+- **README:** rewritten after the READMEs of 16 comparable projects
+  (napari, Cellpose, StarDist, napari-crop, ilastik, QuPath, PlantSeg,
+  micro-sam, EuBI-Bridge, devbio-napari, napari-animation,
+  napari-lattice, napari-clusters-plotter, CAREamics, Ultrack,
+  brainrender): badges, features with a screenshot, system
+  requirements, installation in four steps for beginners, a five-minute
+  quick start with the demo script, large crops, the plugin, the
+  documentation, help through GitHub issues, how to cite, authors and
+  acknowledgements, the licence.
+- **User guide:** installing starts from the download on GitHub; a
+  shared copy on a network drive is an option for groups (*A shared copy
+  for a group*, in place of *Your own copy*); the demo images are made
+  with the scripts in `dev/`; problems and wishes go to GitHub issues
+  (new chapter *Getting help*); remote Linux desktops in general, BARD
+  as an example. No em dashes, and en dashes only where the guide
+  quotes the window.
+- **NOT_YET_TESTED:** reports go to GitHub issues.
+
 ## 0.23.3 (2026-11-30, beta)
 
 Drawing on BARD desktops without a graphics card: there the window
