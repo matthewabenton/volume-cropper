@@ -1,7 +1,7 @@
 """Tests for the dots that change a crop region in the 3D view (0.18.0):
 box_handles.py and the 3D view's drag handler (a hidden window).
 
-Run with ``python run_all_tests.py handles`` (or this file alone). They
+Run with ``python -m pytest tests/test_box_handles.py`` (or this file alone). They
 check that:
 - a region has seven dots: its centre and the middle of each face;
 - the dot picked is the one nearest the mouse's ray on screen (distance
@@ -34,15 +34,9 @@ check that:
   image starts a new history.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import tempfile
-import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -53,14 +47,6 @@ from test_volume_cropper import make_test_image
 
 AXES = ["z", "y", "x"]
 RANGES = {"z": (10.0, 30.0), "y": (5.0, 15.0), "x": (2.0, 12.0)}
-
-
-def _pump(seconds=0.3):
-    from qtpy.QtWidgets import QApplication
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.01)
 
 
 def test_handle_points():
@@ -172,24 +158,23 @@ def test_shifted_outlines():
     assert outlines[("y", "x")][20.0][0] == (6.0, 3.0)     # unchanged
 
 
-def test_drag_in_window():
-    from volume_cropper import crop_gui
+def test_drag_in_window(tool_window, qtbot):
     from volume_cropper.load_dialog import LoadChoice
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump()
+            qtbot.wait(300)
             ortho = panel.ortho
             ortho.set_3d(True)
-            _pump(0.5)
+            qtbot.wait(500)
             i = panel._new_box(dict(RANGES))
             square = [(6.0, 3.0), (6.0, 11.0), (14.0, 11.0), (14.0, 3.0)]
             panel.boxes[i].outlines = vc.normalize_outlines(
                 {("y", "x"): square})
             panel._refresh(select=i)
-            _pump()
+            qtbot.wait(300)
             view = ortho.views["3D"]
             assert view.handles is not None and view.handles.visible
             spatial = view.order[-3:]
@@ -202,7 +187,7 @@ def test_drag_in_window():
             assert np.allclose(view.handles.size,
                                ov_module().HANDLE_PIXELS / zoom)
             ortho_camera(view).zoom = 2 * zoom
-            _pump(0.1)
+            qtbot.wait(100)
             assert np.allclose(view.handles.size,
                                ov_module().HANDLE_PIXELS / (2 * zoom))
             shown = [view.order.index(a) for a in spatial]
@@ -239,7 +224,7 @@ def test_drag_in_window():
                     next(drag)
                 except StopIteration:
                     pass
-                _pump()
+                qtbot.wait(300)
                 assert cam.mouse_pan and cam.mouse_zoom
 
             box = panel.boxes[i]
@@ -294,21 +279,20 @@ def test_drag_in_window():
             assert panel._selected() == i
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 # --- Shift, Ctrl, clicks, Up/Down, zoom, undo (0.18.0, the user's choices) --
 
-def _window_3d(tmp):
+def _window_3d(tool_window, qtbot, tmp):
     """A hidden window with the test image, its 3D view on."""
-    from volume_cropper import crop_gui
     from volume_cropper.load_dialog import LoadChoice
     make_test_image(Path(tmp) / "src.zarr")
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-    _pump()
+    qtbot.wait(300)
     panel.ortho.set_3d(True)
-    _pump(0.5)
+    qtbot.wait(500)
     return viewer, panel
 
 
@@ -316,7 +300,8 @@ class _Mouse:
     """Simulated mouse events for the 3D view's handler, looking along y
     (napari passes the same event object on, changing its contents)."""
 
-    def __init__(self, ortho):
+    def __init__(self, ortho, qtbot):
+        self.qtbot = qtbot
         self.ortho = ortho
         self.view = ortho.views["3D"]
         self.spatial = self.view.order[-3:]
@@ -360,7 +345,7 @@ class _Mouse:
             next(drag)
         except StopIteration:
             pass
-        _pump()
+        self.qtbot.wait(300)
 
     def drag(self, point, step, modifiers=()):
         pressed = self.press(point, modifiers)
@@ -369,18 +354,18 @@ class _Mouse:
         self.release(pressed)
 
 
-def test_shift_ctrl_clip_click_nudge_zoom_in_window():
+def test_shift_ctrl_clip_click_nudge_zoom_in_window(tool_window, qtbot):
     with tempfile.TemporaryDirectory() as tmp:
-        viewer, panel = _window_3d(tmp)
+        viewer, panel = _window_3d(tool_window, qtbot, tmp)
         try:
             ortho = panel.ortho
-            mouse = _Mouse(ortho)
+            mouse = _Mouse(ortho, qtbot)
             spatial = mouse.spatial
             i = panel._new_box(dict(RANGES))
             other = panel._new_box({"z": (40.0, 70.0), "y": (20.0, 35.0),
                                     "x": (15.0, 30.0)})
             panel._refresh(select=i)
-            _pump()
+            qtbot.wait(300)
             box = panel.boxes[i]
 
             def dot(key):
@@ -404,7 +389,7 @@ def test_shift_ctrl_clip_click_nudge_zoom_in_window():
 
             # clipping follows the drag while it goes on
             panel.clip_check.setChecked(True)
-            _pump(0.3)
+            qtbot.wait(300)
             pressed = mouse.press(dot(("y", 1)))
             mouse.move(pressed, (0.0, 0.0, 0.0))     # (looking along y:
             # a y face can't follow; move the x face instead)
@@ -419,7 +404,7 @@ def test_shift_ctrl_clip_click_nudge_zoom_in_window():
                 (positions, target)
             mouse.release(pressed)
             panel.clip_check.setChecked(False)
-            _pump(0.3)
+            qtbot.wait(300)
 
             # a click on the other region's frame selects it; a press that
             # moves (the camera turning) does not
@@ -433,7 +418,7 @@ def test_shift_ctrl_clip_click_nudge_zoom_in_window():
             mouse.release(pressed)
             assert panel._selected() == other, panel._selected()
             panel._refresh(select=i)
-            _pump()
+            qtbot.wait(300)
 
             # napari's key handling needs a name for every bound function
             # (a functools.partial broke every key in the 3D view)
@@ -446,30 +431,30 @@ def test_shift_ctrl_clip_click_nudge_zoom_in_window():
             mouse.release(pressed)
             high = box.ranges["x"][1]
             ortho._nudge(1)
-            _pump()
+            qtbot.wait(300)
             assert abs(box.ranges["x"][1] - (high + voxel)) < 1e-9, \
                 (box.ranges["x"], high, voxel)
             ortho._nudge(-10)
-            _pump()
+            qtbot.wait(300)
             assert abs(box.ranges["x"][1] - (high - 9 * voxel)) < 1e-9
 
             # Zoom to region: the 3D view is centred on the region
             ortho.zoom_to_selected()
-            _pump()
+            qtbot.wait(300)
             centre = [float(np.mean(ortho.box_ranges[i][a]))
                       for a in spatial]
             assert np.allclose(ortho_camera(mouse.view).center[-3:],
                                centre), ortho_camera(mouse.view).center
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_seeds_in_3d():
+def test_seeds_in_3d(tool_window, qtbot):
     """(0.18.0, the user's wish) Seeds are shown in the 3D view too, at
     their 3D places in the colours of 2D, and don't enlarge the scene."""
     with tempfile.TemporaryDirectory() as tmp:
-        viewer, panel = _window_3d(tmp)
+        viewer, panel = _window_3d(tool_window, qtbot, tmp)
         try:
             ortho = panel.ortho
             view = ortho.views["3D"]
@@ -477,7 +462,7 @@ def test_seeds_in_3d():
                      {"z": 50.0, "y": 25.0, "x": 20.0}]
             ortho.seeds = seeds
             ortho._draw_seeds()
-            _pump()
+            qtbot.wait(300)
             assert view.seeds is not None and view.seeds.visible
             assert np.allclose(view.seeds.data,
                                [[s[a] for a in AXES] for s in seeds])
@@ -493,18 +478,18 @@ def test_seeds_in_3d():
             ortho.seeds = seeds
             ortho._draw_seeds()
             ortho.set_3d(True, ortho.region.n_levels - 1)
-            _pump(0.5)
+            qtbot.wait(500)
             assert view.seeds in view.model.layers and view.seeds.visible
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_undo_redo_in_window():
+def test_undo_redo_in_window(tool_window, qtbot):
     from volume_cropper import crop_gui
     merge = crop_gui.UNDO_MERGE_S
     with tempfile.TemporaryDirectory() as tmp:
-        viewer, panel = _window_3d(tmp)
+        viewer, panel = _window_3d(tool_window, qtbot, tmp)
         try:
             crop_gui.UNDO_MERGE_S = 0.0         # every change a step
             ortho = panel.ortho
@@ -548,15 +533,15 @@ def test_undo_redo_in_window():
 
             # a drag in 3D, however many moves, is one step
             panel._refresh(select=0)
-            _pump()
+            qtbot.wait(300)
             before = len(panel._undo)
-            mouse = _Mouse(ortho)
+            mouse = _Mouse(ortho, qtbot)
             dot = bh.handle_points(ortho.box_ranges[0],
                                    mouse.spatial)[("x", 1)]
             pressed = mouse.press(dot)
             for _ in range(4):
                 mouse.move(pressed, (0.0, 0.0, 0.5))
-                time.sleep(0.2)                    # (applied as it goes)
+                qtbot.wait(200)                    # (applied as it goes)
             mouse.release(pressed)
             assert len(panel._undo) == before + 1, (len(panel._undo),
                                                      before)
@@ -576,28 +561,27 @@ def test_undo_redo_in_window():
             panel._may_discard_boxes = lambda action: True
             from volume_cropper.load_dialog import LoadChoice
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump()
+            qtbot.wait(300)
             assert not panel._undo and not panel._redo
             assert not panel.undo_button.isEnabled()
         finally:
             crop_gui.UNDO_MERGE_S = merge
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_new_region_with_3d_view():
+def test_new_region_with_3d_view(tool_window, qtbot):
     """(The user's wish, 2026-11-12) With the 3D view on, New region starts
     as the middle half of the image (its dots inside the image); drawing
     into it first makes it the whole image again, as before; a region
     shaped by its dots stays after Finish region, an untouched one goes."""
-    from volume_cropper import crop_gui
     from volume_cropper.load_dialog import LoadChoice
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump()
+            qtbot.wait(300)
             ortho = panel.ortho
             full = {a: ortho.extent(a) for a in AXES}
             # 3D off: the whole image, as before
@@ -606,7 +590,7 @@ def test_new_region_with_3d_view():
             panel._finish_region()
             assert panel.boxes == []          # untouched: removed
             ortho.set_3d(True)
-            _pump(0.5)
+            qtbot.wait(500)
             panel._new_region()
             box = panel.boxes[-1]
             for a, (low, high) in full.items():
@@ -618,7 +602,7 @@ def test_new_region_with_3d_view():
             square = [(6.0, 3.0), (6.0, 11.0), (14.0, 11.0), (14.0, 3.0)]
             panel._box_added({"y": (6.0, 14.0), "x": (3.0, 11.0)},
                              ("y", "x"), square)
-            _pump()
+            qtbot.wait(300)
             assert box.ranges["z"] == full["z"], box.ranges
             assert box.outlines
             panel._finish_region()
@@ -632,7 +616,7 @@ def test_new_region_with_3d_view():
             assert fresh in panel.boxes and fresh.ranges["x"] == (10.0, 20.0)
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 def ov_module():
@@ -646,5 +630,5 @@ def ortho_camera(view):
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["handles"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

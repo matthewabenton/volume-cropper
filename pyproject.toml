@@ -58,3 +58,15 @@ napari_volume_cropper = ["napari.yaml"]
 # plugin list may show an older number after a release. The panel shows
 # the current one.
 version = {attr = "volume_cropper.core.__version__"}
+
+[tool.pytest.ini_options]
+# The tests: python -m pytest, from the tool folder, in an environment with
+# the test tools (env/environment-dev.yml). The tool folder goes on the
+# import path, so the tests import the package volume_cropper from here.
+testpaths = ["tests"]
+pythonpath = ["."]
+# Start-up warnings of napari's plugin engine (npe2) about pydantic, not
+# about this tool. Every other warning is shown.
+filterwarnings = [
+    "ignore::pydantic.warnings.PydanticDeprecatedSince20",
+]

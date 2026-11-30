@@ -3,6 +3,31 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.23.5 (2026-11-30, beta)
+
+- **Fix (memory):** a window that had cropped or saved a TIFF stayed in
+  memory after it was closed, with its four napari viewers and its
+  image. The panel kept its crop worker, whose "finished" signal held
+  a lambda referring to the panel; Qt holds such a function in C++, out
+  of sight of Python's garbage collector. Now `_on_crop_finished` lets
+  the worker go. Measured outside the tests: 4 viewers left after
+  "Save as TIFF" and closing, none after the fix. Found by napari's
+  leftover check in the new tests.
+- **Tests on pytest and pytest-qt** (an expert's review, the user's
+  go): the home-made runner, wait helpers and patching class replaced
+  by pytest, pytest-qt's `qtbot.wait` and `qtbot.waitUntil`, pytest's
+  `monkeypatch`, and napari's `make_napari_viewer` (shared fixtures in
+  `tests/conftest.py`). A developer environment: `env/environment.yml`
+  plus `env/environment-dev.yml` (pytest 9.2.0, pytest-qt 4.5.0); the
+  users' environment is unchanged. `tests/run_all_tests.py` is a
+  wrapper around pytest. The same 296 tests, all passing.
+- `crop_gui.open_window` takes an optional `viewer` (the tests pass one
+  made by napari's fixture); napari 0.9's `viewer.canvas.grid` instead
+  of the deprecated `viewer.grid`.
+- **README:** the maintainer's statement on how the tool was made
+  (written entirely by Claude; designed and tested by the maintainer,
+  who does not understand the code base; feedback through issues).
+
 ## 0.23.4 (2026-11-30, beta)
 
 Documents only (the tool works exactly as 0.23.3): the README and the

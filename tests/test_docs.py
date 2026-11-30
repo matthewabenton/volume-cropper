@@ -2,7 +2,7 @@
 (0.22.0, the user's wish: "always keep a PDF of the README for colleagues
 that don't know .md"; BETA_TESTING.pdf too until 0.23.2).
 
-Run with ``python run_all_tests.py docs`` (or this file alone; no napari,
+Run with ``python -m pytest tests/test_docs.py`` (or this file alone; no napari,
 no pandoc needed). They check that:
 - README.pdf exists and was made from the Markdown as it is now (docs/build_user_guide.py notes a fingerprint of
   each Markdown file it turns into a PDF, in docs/pdf_sources.json);
@@ -74,7 +74,5 @@ def test_readme_links_lead_to_files():
 
 
 if __name__ == "__main__":
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            test()
-            print("PASS", name)
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

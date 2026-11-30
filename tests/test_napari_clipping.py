@@ -10,30 +10,16 @@ clipped to a box and compares it with a rendering of just the box's
 sub-volume; the two must look the same.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import time
 
 import napari
 import numpy as np
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QApplication
 
 from volume_cropper import ortho_views as ov
 
 
-def _pump(seconds=1.0):
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.02)
-
-
-def test_clipping_matches_cropped_volume():
+def test_clipping_matches_cropped_volume(qtbot):
     viewer = napari.Viewer(show=False)
     window = viewer.window._qt_window
     # Create the window and its OpenGL canvas without showing it on screen.
@@ -58,7 +44,7 @@ def test_clipping_matches_cropped_volume():
             cam.zoom = 1.5
             if planes is not None:
                 layer.experimental_clipping_planes = planes
-            _pump()
+            qtbot.wait(1000)
             return viewer.screenshot(canvas_only=True)[..., :3].max(-1) > 30
 
         box = tuple(slice(a, b) for a, b in zip(first, stop))
@@ -76,5 +62,5 @@ def test_clipping_matches_cropped_volume():
 
 
 if __name__ == "__main__":
-    test_clipping_matches_cropped_volume()
-    print("PASS test_clipping_matches_cropped_volume")
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

@@ -1,11 +1,23 @@
 ---
-title: "Volume Cropper 0.23.4"
+title: "Volume Cropper 0.23.5"
 subtitle: "Patch notes: what is new since 0.8.1 (beta, 30 November 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.23.5 (30 November 2026): memory freed when a window closes
+
+- **Memory:** a window that had cropped or saved a TIFF stayed in the
+  computer's memory after it was closed, with its image, until Volume
+  Cropper itself was closed. Now closing it frees the memory, as for
+  any other window.
+- **README:** a statement on how the tool was made: the code was
+  written entirely by Claude; designed and tested by the maintainer.
+- Nothing else changes in how you use the window: no new environment
+  is needed. (For developers: the tests now run with pytest, see
+  `DEVELOPERS.md`.)
 
 # 0.23.4 (30 November 2026): a README and a guide for anyone
 

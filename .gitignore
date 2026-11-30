@@ -4,3 +4,4 @@ __pycache__/
 build/
 dist/
 dev/demo_movies/
+.pytest_cache/

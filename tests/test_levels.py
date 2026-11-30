@@ -1,7 +1,7 @@
 """Tests for the Levels histogram (0.18.0): levels.py and the panel part
 levels_panel.py (hidden windows).
 
-Run with ``python run_all_tests.py levels`` (or this file alone). They check
+Run with ``python -m pytest tests/test_levels.py`` (or this file alone). They check
 that:
 - the histogram's bins hold whole numbers for integer data (one value per
   bin for a narrow range, at most 256 bins), cover the contrast limits, and
@@ -32,15 +32,9 @@ that:
   and unticking gives the whole axis back.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import tempfile
-import time
-from pathlib import Path
 
 import numpy as np
 
@@ -48,14 +42,6 @@ from volume_cropper import levels as lv
 from volume_cropper import ortho_views as ov
 from volume_cropper import core as vc
 from test_volume_cropper import make_test_image
-
-
-def _pump(seconds=0.3):
-    from qtpy.QtWidgets import QApplication
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.01)
 
 
 # --- levels.py: the histogram -------------------------------------------------
@@ -236,12 +222,11 @@ def test_read_crop_region_matches_the_crop():
 
 # --- the panel, in a hidden window ------------------------------------------
 
-def _window_with_image(path):
-    from volume_cropper import crop_gui
+def _window_with_image(tool_window, qtbot, path):
     from volume_cropper.load_dialog import LoadChoice
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     panel.open_image(path, choice=LoadChoice())
-    _pump()
+    qtbot.wait(300)
     return viewer, panel
 
 
@@ -251,10 +236,10 @@ def _mouse(levels, name, x, y, button=None):
     levels.canvas.callbacks.process(name, event)
 
 
-def test_levels_panel_in_window():
+def test_levels_panel_in_window(tool_window, qtbot):
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = _window_with_image(Path(tmp) / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, Path(tmp) / "src.zarr")
         try:
             levels = panel.levels
             xy = panel.ortho.views["XY"].channel_layers
@@ -273,7 +258,7 @@ def test_levels_panel_in_window():
             _mouse(levels, "button_press_event", px, py, button=1)
             _mouse(levels, "motion_notify_event", px - 40, py)
             _mouse(levels, "button_release_event", px - 40, py, button=1)
-            _pump(0.2)
+            qtbot.wait(200)
             high = xy[0].contrast_limits[1]
             assert high < high_before and high == int(high), (high, high_before)
             assert high == levels.limits[1]
@@ -287,13 +272,13 @@ def test_levels_panel_in_window():
 
             # a channel chosen in napari's layer list is shown here
             viewer.layers.selection.active = xy[2]
-            _pump(0.1)
+            qtbot.wait(100)
             assert levels.channel == 2
 
             # a limit set beyond the axis in napari widens it
             levels.recompute()
             xy[2].contrast_limits = (0, 10_000)
-            _pump(0.1)
+            qtbot.wait(100)
             assert levels.hist.edges[-1] >= 10_000
 
             # the selected crop region: its voxels as cropped
@@ -312,13 +297,13 @@ def test_levels_panel_in_window():
             assert "crop region" in levels.stats.text()
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_levels_gamma_and_boxes_in_window():
+def test_levels_gamma_and_boxes_in_window(tool_window, qtbot):
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = _window_with_image(Path(tmp) / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, Path(tmp) / "src.zarr")
         try:
             levels = panel.levels
             xy = panel.ortho.views["XY"].channel_layers
@@ -345,7 +330,7 @@ def test_levels_gamma_and_boxes_in_window():
             _mouse(levels, "motion_notify_event", px - 30, py)
             assert "half brightness" in levels.readout.text()
             _mouse(levels, "button_release_event", px - 30, py, button=1)
-            _pump(0.2)
+            qtbot.wait(200)
             gamma = xy[0].gamma
             assert 0.2 <= gamma < 1.0, gamma
             assert all(view[0].gamma == gamma for view in others)
@@ -365,12 +350,12 @@ def test_levels_gamma_and_boxes_in_window():
             event = MouseEvent("button_press_event", levels.canvas, px, py,
                                button=1, dblclick=True)
             levels.canvas.callbacks.process("button_press_event", event)
-            _pump(0.1)
+            qtbot.wait(100)
             assert xy[0].gamma == 1.0 and levels.gamma_spin.value() == 1.0
 
             # the gamma box: all views, and the dashed line moves
             levels.gamma_spin.setValue(0.5)
-            _pump(0.1)
+            qtbot.wait(100)
             assert xy[0].gamma == 0.5
             assert all(view[0].gamma == 0.5 for view in others)
             drawn = levels._artists["midtone"].get_xdata()[0]
@@ -378,7 +363,7 @@ def test_levels_gamma_and_boxes_in_window():
 
             # the max box: all views; the histogram's line moves
             levels.max_spin.setValue(high - 100)
-            _pump(0.1)
+            qtbot.wait(100)
             assert xy[0].contrast_limits[1] == high - 100
             assert all(view[0].contrast_limits[1] == high - 100
                        for view in others)
@@ -387,19 +372,19 @@ def test_levels_gamma_and_boxes_in_window():
             assert xy[0].gamma == 0.5                 # gamma kept
             # a min typed above the max stops just below it
             levels.min_spin.setValue(high + 500)
-            _pump(0.1)
+            qtbot.wait(100)
             assert tuple(xy[0].contrast_limits) == (high - 101, high - 100)
             assert levels.min_spin.value() == high - 101
             # a max beyond the data widens the axis
             levels.min_spin.setValue(low)
             levels.max_spin.setValue(60_000)
-            _pump(0.1)
+            qtbot.wait(100)
             assert xy[0].contrast_limits[1] == 60_000
             assert levels.hist.edges[-1] >= 60_000
             # napari's own controls: the boxes follow
             xy[0].gamma = 1.4
             xy[0].contrast_limits = (12, 3000)
-            _pump(0.1)
+            qtbot.wait(100)
             assert levels.gamma_spin.value() == 1.4
             assert (levels.min_spin.value(), levels.max_spin.value()) == \
                 (12, 3000)
@@ -411,14 +396,14 @@ def test_levels_gamma_and_boxes_in_window():
             assert levels.max_spin.value() == float(xy[1].contrast_limits[1])
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_levels_zoom_in_window():
+def test_levels_zoom_in_window(tool_window, qtbot):
     """(0.22.0) "zoom to min–max" in a hidden window."""
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")        # values 0..3999
-        viewer, panel = _window_with_image(Path(tmp) / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, Path(tmp) / "src.zarr")
         try:
             levels = panel.levels
             xy = panel.ortho.views["XY"].channel_layers
@@ -429,14 +414,14 @@ def test_levels_zoom_in_window():
             data = (levels.hist.minimum, levels.hist.maximum)
             levels.max_spin.setValue(2000)
             levels.min_spin.setValue(1000)
-            _pump(0.1)
+            qtbot.wait(100)
             assert tuple(xy[0].contrast_limits) == (1000, 2000)
             whole = levels.hist.edges
             assert whole[0] <= data[0] and whole[-1] >= data[1]
 
             # tick it: 750..2250, in finer bins; the numbers: all voxels
             levels.zoom_check.setChecked(True)
-            _pump(0.1)
+            qtbot.wait(100)
             hist = levels.hist
             assert levels._axis == (750, 2250), levels._axis
             assert hist.edges[0] == 749.5 and hist.edges[-1] >= 2250.5
@@ -457,7 +442,7 @@ def test_levels_zoom_in_window():
             assert np.array_equal(levels.hist.edges, edges)
             assert levels.limits[1] == round(edges[-1])
             _mouse(levels, "button_release_event", px + 500, py, button=1)
-            _pump(0.2)
+            qtbot.wait(200)
             high = float(xy[0].contrast_limits[1])
             assert high == round(edges[-1]) >= 2250, high
             # ... and when the drag ends, the axis follows: new room beyond
@@ -467,13 +452,13 @@ def test_levels_zoom_in_window():
 
             # a value typed in a box: the axis follows at once
             levels.min_spin.setValue(1500)
-            _pump(0.1)
+            qtbot.wait(100)
             room = lv.ZOOM_MARGIN * (high - 1500)
             assert levels._axis[0] == 1500 - room
             # gamma alone leaves the axis as it is
             axis = levels._axis
             levels.gamma_spin.setValue(0.5)
-            _pump(0.1)
+            qtbot.wait(100)
             assert levels._axis == axis and xy[0].gamma == 0.5
             # a marked value (the Autocropper's threshold) stays in view
             mark = float(data[1])                 # beyond the room shown
@@ -485,17 +470,15 @@ def test_levels_zoom_in_window():
 
             # untick it: the whole axis again
             levels.zoom_check.setChecked(False)
-            _pump(0.1)
+            qtbot.wait(100)
             assert levels.hist.edges[0] <= data[0]
             assert levels.hist.edges[-1] >= data[1]
             assert levels.hist.counts.sum() == n
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 if __name__ == "__main__":
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            test()
-            print("PASS", name)
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

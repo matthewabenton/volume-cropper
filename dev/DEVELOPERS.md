@@ -67,19 +67,60 @@ BARD (reported by the maintainer, 2026-11-27). The crop code and the
 notebook need only zarr, numpy and scikit-image (plus matplotlib and tqdm
 for the notebook); they have also been run under Python 3.12.
 
-Run the tests from the tool folder, with the environment active:
+The tests run with **pytest** and **pytest-qt** (since 2026-11-30, after an
+expert's review: before, a home-made runner and helpers did their work).
+They need a developer environment: `env/environment.yml` plus the test
+tools of `env/environment-dev.yml` (the users' environment stays without
+them). From the tool folder:
 
-```
-python tests/run_all_tests.py          # all tests (136 in 0.15.0, ~8 min); one line per
-                                 # test, a summary, exit code 1 on failure
-python tests/run_all_tests.py crop     # only the crop code (no napari needed)
-python tests/run_all_tests.py plugin   # only the napari plugin (0.13.0)
+```sh
+conda env create -n volume_cropper_dev -f env/environment.yml   # once
+conda env update -n volume_cropper_dev -f env/environment-dev.yml
+conda activate volume_cropper_dev
+python -m pytest                    # all tests (296 in 0.23.4, 25 to 35 min)
+python -m pytest tests/test_volume_cropper.py      # one file
+python -m pytest -k tiff -x         # tests with "tiff" in their name,
+                                    # stopping at the first failure
+python tests/run_all_tests.py crop  # the same with the old short names
 ```
 
-Each test script also runs on its own (`python tests/test_volume_cropper.py`,
-`test_ortho_views.py`, `test_napari_clipping.py`, `test_file_images.py`,
-`test_plugin.py`), but stops at its first failure.
-`test_napari_clipping.py` and `test_plugin.py` use hidden napari windows.
+pytest's settings are in `pyproject.toml` (`[tool.pytest.ini_options]`:
+the tests folder, the tool folder on the import path, the warnings
+shown); `tests/conftest.py` holds what all tests share:
+
+- a settings file of their own in a temporary folder (never the user's);
+- `qapp`: pytest-qt's Qt application is napari's (`napari.qt.get_qapp`,
+  which sets napari's OpenGL options first);
+- `tool_window`: opens hidden Volume Cropper windows on viewers made by
+  napari's `make_napari_viewer` fixture, which closes them after the test
+  and checks that none of napari's viewers is left (the window's own and
+  the side views' three). Qt deletes a closed window only when its event
+  loop runs (at once in the program), so the fixture lets the loop run a
+  few times, collecting garbage between, before napari checks: a window
+  that had an image needs that. Work in Qt's thread pool (napari's
+  `thread_worker`) is let finish first.
+
+  This check found a real leak (fixed 2026-11-30): a window that had
+  cropped or saved a TIFF stayed in memory after it was closed, with its
+  viewers and image. The panel kept its crop worker (`_worker`), whose
+  "finished" signal was connected to a lambda referring to the panel; Qt
+  holds such a function in C++, where Python's garbage collector cannot
+  see it, so the loop panel > worker > connection > lambda > panel was
+  never freed. Now `_on_crop_finished` (a method) lets the worker go.
+  Measured outside pytest: after "Save as TIFF" and closing, 4 of napari's
+  QtViewers were left; after the fix, none. Do not connect a worker's
+  signals to lambdas that refer to the panel while the panel keeps the
+  worker.
+
+Waiting in window tests: `qtbot.waitUntil(condition)` where the test
+waits for something (a crop or the preview's projection in a background
+thread, a timepoint being read, a closed window being forgotten); a
+condition may also be a function of `assert`s, whose last failure is
+shown if the time runs out. `qtbot.wait(ms)` only lets Qt deliver its
+events after a step. Dialogs and functions are replaced with pytest's
+`monkeypatch` (or `pytest.MonkeyPatch.context()` for one block), which
+puts them back. Each test file also runs on its own
+(`python tests/test_volume_cropper.py`), through pytest.
 Installing the plugin is checked outside this folder, by
 `dev/plugin_install_test.py` (a copy of the tool folder
 as the "shared folder", installed into a clone of the environment).

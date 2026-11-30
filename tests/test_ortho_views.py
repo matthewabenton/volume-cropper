@@ -5,14 +5,9 @@ calculations are tested here; the views themselves are checked by driving
 the GUI.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import tempfile
-from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt
@@ -528,9 +523,5 @@ def test_time_kept_fades_skipped_timepoints():
 
 
 if __name__ == "__main__":
-    tests = [f for name, f in sorted(globals().items())
-             if name.startswith("test_") and callable(f)]
-    for test in tests:
-        test()
-        print("PASS", test.__name__)
-    print(f"all {len(tests)} tests passed")
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

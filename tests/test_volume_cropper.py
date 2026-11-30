@@ -14,11 +14,8 @@ Since 0.8.0 the same is checked for OME-Zarr 0.4 (Zarr v2) images, whose
 crops must stay 0.4, and for images without a channel axis (z, y, x).
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import contextlib
 import io
@@ -27,7 +24,6 @@ import os
 import subprocess
 import tempfile
 import threading
-from pathlib import Path
 
 import numpy as np
 import zarr
@@ -2746,9 +2742,5 @@ def test_overwrite_keeps_tiffs_of_other_images():
 
 
 if __name__ == "__main__":
-    tests = [f for name, f in sorted(globals().items())
-             if name.startswith("test_") and callable(f)]
-    for test in tests:
-        test()
-        print("PASS", test.__name__)
-    print(f"all {len(tests)} tests passed")
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

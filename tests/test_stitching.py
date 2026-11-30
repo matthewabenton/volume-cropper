@@ -1,7 +1,7 @@
 """Tests for stitching tile scans (tile_stitching, 0.17.2; LIF tile scans
 in file_images.LifReader).
 
-Run with ``python run_all_tests.py stitching`` (or this file alone). Real tile
+Run with ``python -m pytest tests/test_stitching.py`` (or this file alone). Real tile
 scans are not part of the tool, so these tests
 cut synthetic tiles, with known true places, out of a synthetic sample (a
 textured 3D volume) and check that:
@@ -23,14 +23,9 @@ textured 3D volume) and check that:
 The method was also checked on real tile scans, against LAS X's
 placements (dev/stitching_0_17_2_check.py).
 """
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import types
-from pathlib import Path
 
 import numpy as np
 from scipy import ndimage
@@ -255,5 +250,5 @@ def test_lif_tile_scan_opens_stitched():
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["stitching"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

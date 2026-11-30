@@ -1,7 +1,7 @@
 """Tests for file_images (0.12.0): TIFF files read into memory, and their
 crops saved as TIFF.
 
-Run with ``python run_all_tests.py files`` (or this file alone). Every test
+Run with ``python -m pytest tests/test_file_images.py`` (or this file alone). Every test
 writes small synthetic TIFFs into a temporary folder and checks that:
 - what a file holds (axes, voxel size, frame interval, channel names and
   colours) is read as the file states it (Fiji hyperstacks, OME-TIFF, plain
@@ -14,15 +14,11 @@ writes small synthetic TIFFs into a temporary folder and checks that:
 - outputs are never written over files the tool did not write.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import os
 import tempfile
-from pathlib import Path
 
 import numpy as np
 import tifffile
@@ -1003,5 +999,5 @@ def test_links_to_files_outside_a_tiff_folder_are_refused():
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["files"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

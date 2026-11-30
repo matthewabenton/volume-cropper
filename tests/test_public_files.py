@@ -19,7 +19,7 @@ Placeholders such as ``<tool folder>``, ``C:\\Users\\<you>`` or
 or ``_`` to count. The network paths ``\\\\host\\share`` and
 ``\\\\server\\share`` are fine too (tests use them as examples).
 
-Run with ``python run_all_tests.py public`` (or this file alone; no napari
+Run with ``python -m pytest tests/test_public_files.py`` (or this file alone; no napari
 needed). In a git clone it reads the files git tracks plus new files not
 yet added (but not ignored ones); in a copy without git (e.g. a download
 from GitHub) every file in the tool folder. Binary files (pictures, PDFs)
@@ -143,7 +143,5 @@ def test_no_file_names_a_drive_folder_or_address():
 
 
 if __name__ == "__main__":
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            test()
-            print("PASS", name)
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

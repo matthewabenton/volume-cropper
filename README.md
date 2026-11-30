@@ -22,9 +22,19 @@ It is made for researchers without programming experience: everything is
 done in the window. A Jupyter notebook and a command line are there for
 very large or repeated crops.
 
-**Status:** beta, version 0.23.4. What is new:
+**Status:** beta, version 0.23.5. What is new:
 [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf). What has and has not been tested
 yet: [NOT_YET_TESTED.pdf](docs/NOT_YET_TESTED.pdf).
+
+**Disclaimer:** All of the code in this repository was written by Claude,
+Anthropic's AI model. As a biologist and microscopist, I needed a tool
+like this and could not find one, and I do not have the programming
+skills to write it myself. I designed it, tested it extensively (on
+synthetic and real lightsheet data, on Windows, macOS and Linux,
+alongside about 300 automated tests) and took care that it relies only on
+established, widely used open-source packages. I do not, however,
+understand the code base myself. Feedback is very welcome: please open an
+[issue](https://github.com/matthewabenton/volume-cropper/issues).
 
 ## Features
 
@@ -81,7 +91,7 @@ once.
 
 If you have never used conda or a terminal before, follow the four steps
 below exactly. The user guide,
-[USER_GUIDE_0234.pdf](docs/USER_GUIDE_0234.pdf), has the same steps with
+[USER_GUIDE_0235.pdf](docs/USER_GUIDE_0235.pdf), has the same steps with
 more detail.
 
 ### Step 1: install conda (once)
@@ -256,7 +266,7 @@ crop image layers that napari opened with another plugin's reader.
 
 ## Documentation
 
-- [USER_GUIDE_0234.pdf](docs/USER_GUIDE_0234.pdf): the user guide, from
+- [USER_GUIDE_0235.pdf](docs/USER_GUIDE_0235.pdf): the user guide, from
   installing to every part of the window, time-lapses, the Autocropper,
   large crops and what to do when something goes wrong.
 - [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf): what is new in each version,
@@ -278,7 +288,7 @@ crop image layers that napari opened with another plugin's reader.
 | `napari_volume_cropper/`, `pyproject.toml` | the napari plugin |
 | `examples/` | the notebook for large crops |
 | `docs/` | the user guide (PDF and source), patch notes, change log, what is not yet tested |
-| `tests/` | the tests: `python tests/run_all_tests.py` runs them all (about 300, 25 to 35 minutes) |
+| `tests/` | the tests, run with pytest: `python -m pytest`, in an environment with the test tools of `env/environment-dev.yml` (about 300 tests, 25 to 35 minutes) |
 | `dev/` | for developers: `DEVELOPERS.md`, the demo image scripts and check scripts |
 
 ## Getting help and reporting problems
@@ -294,7 +304,7 @@ window helps most.
 If Volume Cropper helps your research, please cite it with the version you
 used (each crop records the version that made it, in its provenance):
 
-> Benton, M. (2026). Volume Cropper (version 0.23.4) [Computer software].
+> Benton, M. (2026). Volume Cropper (version 0.23.5) [Computer software].
 > EMBL. <https://github.com/matthewabenton/volume-cropper>
 
 ## Authors and acknowledgements

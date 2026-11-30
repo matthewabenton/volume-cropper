@@ -3328,7 +3328,7 @@ class CropWidget(QWidget):
             self.progress_signal.emit, _start_thread=False,
             _connect={"returned": self._on_crop_done,
                       "errored": self._on_crop_error,
-                      "finished": lambda: self._set_busy(False)})
+                      "finished": self._on_crop_finished})
         self._set_busy(True)
         self.progress_bar.setMaximum(1000)
         self.progress_bar.setValue(0)
@@ -3338,6 +3338,17 @@ class CropWidget(QWidget):
             + f"{vc.format_bytes(total)} uncompressed …")
         self._crop_started = time.time()
         self._worker.start()
+
+    def _on_crop_finished(self):
+        """The crop's thread has ended: not busy any more, and the worker is
+        let go. (Until 0.23.4 the panel kept the worker, whose "finished"
+        signal held a lambda that referred to the panel; Qt holds such a
+        function where Python's garbage collector cannot see it, so a
+        window that had cropped or saved a TIFF stayed in memory after it
+        was closed, with its viewers and image. Found by the tests'
+        leftover check, 2026-11-30.)"""
+        self._set_busy(False)
+        self._worker = None
 
     def _set_busy(self, busy: bool):
         self._busy = busy
@@ -4215,7 +4226,7 @@ def attach_panel(viewer) -> CropWidget:
     # rolled/transposed axes; its canvas becomes the XY view, which needs
     # plain 2D (the 0.17.0 review: in 3D, opening an image there crashed).
     viewer.dims.ndisplay = 2
-    viewer.grid.enabled = False
+    ov.grid_of(viewer).enabled = False   # (napari 0.9: viewer.canvas.grid)
     viewer.dims.order = tuple(range(viewer.dims.ndim))
     widget = CropWidget(viewer)
     scroll = QScrollArea()          # the panel scrolls when made narrow
@@ -4252,7 +4263,8 @@ def _forget_window(widget: CropWidget):
 
 
 def open_window(path=None, out_dir: str | None = None, show: bool = True,
-                channels: list[int] | None = None, ask: bool = False):
+                channels: list[int] | None = None, ask: bool = False,
+                viewer=None):
     """Open a Volume Cropper window: a napari viewer with the panel on the
     right of the four views.
 
@@ -4260,11 +4272,15 @@ def open_window(path=None, out_dir: str | None = None, show: bool = True,
     out_dir:  pre-filled output folder (optional).
     channels: the channels to show at first (None = all).
     ask:      show the "What to load" dialog before opening the image.
+    viewer:   a napari viewer to use instead of a new one (the tests pass
+              one made by napari's make_napari_viewer, which closes it and
+              checks for leftovers; `show` then does not apply).
     Returns (viewer, panel). Both the first window and "Open last crop in a
     new window" are made here, so every window has all the tools.
     """
-    viewer = napari.Viewer(title=f"Volume Cropper {vc.__version__}",
-                           show=show)
+    if viewer is None:
+        viewer = napari.Viewer(title=f"Volume Cropper {vc.__version__}",
+                               show=show)
     widget = attach_panel(viewer)
     if out_dir:
         widget.out_edit.setText(str(out_dir))

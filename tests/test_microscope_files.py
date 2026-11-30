@@ -2,7 +2,7 @@
 Nikon ND2, Olympus OIR (file_images: LifReader, CziReader, Nd2Reader,
 OirReader).
 
-Run with ``python run_all_tests.py microscope`` (or this file alone). The
+Run with ``python -m pytest tests/test_microscope_files.py`` (or this file alone). The
 reader libraries (liffile, czifile, nd2, oirfile) cannot write such files,
 and real files are not part of the tool, so these
 tests check the readers' own logic with stand-ins for the libraries'
@@ -22,15 +22,11 @@ and a part equal to the library's read; calibration equal to Fiji's
 Bio-Formats) with dev/readers_0_15_check.py.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import os
 import tempfile
-from pathlib import Path
 
 import numpy as np
 
@@ -425,5 +421,5 @@ def test_leica_file_of_another_kind_is_refused():
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["microscope"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

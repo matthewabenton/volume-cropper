@@ -2,7 +2,7 @@
 collapsible parts, the tool's layers out of napari's layer list, and the
 parts that show only when needed (hidden windows).
 
-Run with ``python run_all_tests.py settings`` (or this file alone; both use
+Run with ``python -m pytest tests/test_settings.py`` (or this file alone; both use
 a settings file of their own, never the user's). They check that:
 - settings are saved and read back (unknown keys and broken files give the
   defaults), and a new window starts with them (parts open or closed,
@@ -16,29 +16,15 @@ a settings file of their own, never the user's). They check that:
   are in the Output part; the Settings dialog gives back what was chosen.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import json
 import os
 import tempfile
-import time
-from pathlib import Path
 
 from volume_cropper import settings
 from volume_cropper import core as vc
 from test_volume_cropper import make_test_image
-
-
-def _pump(seconds=0.3):
-    from qtpy.QtWidgets import QApplication
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.01)
 
 
 class _OwnSettings:
@@ -93,13 +79,12 @@ def test_napari_panels_hidden_at_first():
         assert settings.load()["sections"]["channels"] is True
 
 
-def test_new_window_starts_with_the_settings():
-    from volume_cropper import crop_gui
+def test_new_window_starts_with_the_settings(tool_window, qtbot):
     with _OwnSettings():
         settings.update(compress_tiffs=True, link_views=False,
                         napari_layer_panels=True,
                         sections={"view": False, "find": True})
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             assert not panel.sections["view"].is_open()
             assert panel.sections["find"].is_open()
@@ -112,10 +97,10 @@ def test_new_window_starts_with_the_settings():
             assert settings.load()["sections"]["view"] is True
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_new_window_starts_with_the_autocropper_and_view_options():
+def test_new_window_starts_with_the_autocropper_and_view_options(tool_window, qtbot):
     """(0.18.0, the user's wish) The Autocropper's and the View part's
     options a new window starts with, from the settings; values of the
     wrong type (or unknown entries) are ignored; the dialog shows and
@@ -138,7 +123,7 @@ def test_new_window_starts_with_the_autocropper_and_view_options():
         assert values["autocropper"]["margin"] == 4      # a whole number
         assert "unknown" not in values["autocropper"]
         assert values["view"]["levels_log"] is False     # wrong type
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             finder = panel.object_group
             assert finder.method_combo.currentData() == "li"
@@ -173,10 +158,10 @@ def test_new_window_starts_with_the_autocropper_and_view_options():
             assert dialog.values()["view"]["preview"] == "off"
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_opening_starts_with_the_settings_and_may_skip_the_dialog():
+def test_opening_starts_with_the_settings_and_may_skip_the_dialog(tool_window, qtbot):
     """(0.18.0, the user's wish) Opening an image starts with the settings:
     the 2D resolution by voxel size (the finest level with voxels of at
     least the size given; the coarsest if none), the 3D view, the first
@@ -198,7 +183,7 @@ def test_opening_starts_with_the_settings_and_may_skip_the_dialog():
                                  "voxel_2d": sizes[1] * 1.01,
                                  "view_3d": "auto", "voxel_3d": 8.0,
                                  "channels": "first", "ask": False})
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         saved = crop_gui.LoadDialog.exec
         shown = []
         crop_gui.LoadDialog.exec = lambda self: shown.append(1) or 0
@@ -207,7 +192,7 @@ def test_opening_starts_with_the_settings_and_may_skip_the_dialog():
             assert choice == LoadChoice(channels=[0], level_2d=2,
                                         show_3d=True, level_3d=None)
             panel.open_image(path, ask=True)        # as Open... does
-            _pump()
+            qtbot.wait(300)
             assert not shown, "the dialog should not ask"
             assert panel.image is not None
             assert panel.ortho.level_2d == 2 and panel.ortho.show_3d
@@ -222,19 +207,18 @@ def test_opening_starts_with_the_settings_and_may_skip_the_dialog():
         finally:
             crop_gui.LoadDialog.exec = saved
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_tool_layers_hidden_in_napari_layer_list():
-    from volume_cropper import crop_gui
+def test_tool_layers_hidden_in_napari_layer_list(tool_window, qtbot):
     from volume_cropper import ortho_views as ov
     from volume_cropper.load_dialog import LoadChoice
     with _OwnSettings(), tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump(0.5)
+            qtbot.wait(500)
             view = viewer.window._qt_viewer.layers
             model = view.model()
             layers = list(viewer.layers)
@@ -256,18 +240,18 @@ def test_tool_layers_hidden_in_napari_layer_list():
                            for r in range(model.rowCount()))
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_parts_shown_when_needed():
+def test_parts_shown_when_needed(tool_window, qtbot):
     from volume_cropper import crop_gui
     from volume_cropper.load_dialog import LoadChoice
     with _OwnSettings(), tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump()
+            qtbot.wait(300)
             # the polygons part: only for a region with polygons (regions
             # made as the window makes them: all axes set, _new_box)
             plain = panel._new_box({"z": (10.0, 50.0)})
@@ -297,10 +281,10 @@ def test_parts_shown_when_needed():
             assert save
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_settings_ok_leaves_an_open_image_alone():
+def test_settings_ok_leaves_an_open_image_alone(tool_window, qtbot):
     """The review of 2026-11-08: OK in Settings… applies "New windows start
     with" only to windows without an image (a window with one keeps its
     Link zoom/pan and Compress TIFFs; re-ticking Link reset its zoom); the
@@ -314,12 +298,12 @@ def test_settings_ok_leaves_an_open_image_alone():
     saved_exec = crop_gui.SettingsDialog.exec
     with _OwnSettings(), tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             settings.update(exact_level=True)
             panel._settings = settings.load()
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump()
+            qtbot.wait(300)
             assert panel._view_state["exact"] is panel.exact_check.isChecked()
             panel.link_check.setChecked(False)
             panel.compress_check.setChecked(True)
@@ -342,7 +326,7 @@ def test_settings_ok_leaves_an_open_image_alone():
             assert abs(crop_gui._dask_settings().cache - 2.0) < 1e-9
             assert abs(panel.cache_spin.value() - 2.0) < 1e-9
             # a window without an image takes them
-            other_viewer, other = crop_gui.open_window(show=False)
+            other_viewer, other = tool_window()
             try:
                 assert other.link_check.isChecked()
                 assert not other.compress_check.isChecked()
@@ -352,7 +336,7 @@ def test_settings_ok_leaves_an_open_image_alone():
             crop_gui.SettingsDialog.exec = saved_exec
             dask.enabled, dask.cache = saved
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 def test_settings_dialog_gives_back_the_choices():
@@ -368,5 +352,5 @@ def test_settings_dialog_gives_back_the_choices():
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["settings"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

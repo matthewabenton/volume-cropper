@@ -2,7 +2,7 @@
 of the tool it uses (file_images.LayerReader, crop_gui.open_layers and the
 window bookkeeping).
 
-Run with ``python run_all_tests.py plugin`` (or this file alone). The
+Run with ``python -m pytest tests/test_plugin.py`` (or this file alone). The
 windows are hidden (show=False). The tests check that:
 - napari's manifest is valid and names functions that exist, and that
   napari can find them without importing the tool itself (napari then
@@ -21,24 +21,19 @@ windows are hidden (show=False). The tests check that:
   installed (pyproject.toml).
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gc
 import os
 import subprocess
-import sys
 import tempfile
-import time
 import tomllib
 import warnings
 import weakref
-from pathlib import Path
 
 import numpy as np
+import pytest
 import tifffile
 
 from volume_cropper import file_images as fi
@@ -46,19 +41,6 @@ from volume_cropper import core as vc
 
 HERE = Path(__file__).absolute().parent.parent     # the tool folder
 RNG = np.random.default_rng(1)
-
-
-def _pump(seconds=0.3):
-    """Let Qt work, as napari's event loop would, including deleting
-    closed windows (which processEvents alone leaves for the loop)."""
-    from qtpy.QtCore import QEvent
-    from qtpy.QtWidgets import QApplication
-    app = QApplication.instance()
-    end = time.time() + seconds
-    while time.time() < end:
-        app.processEvents()
-        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        time.sleep(0.01)
 
 
 def _layers(n=3, shape=(6, 40, 50), **kw):
@@ -103,17 +85,15 @@ def test_manifest_is_valid_and_napari_needs_no_tool_import():
                                                          + done.stderr)
 
 
-def test_tool_found_from_the_plugin_and_version():
+def test_tool_found_from_the_plugin_and_version(monkeypatch):
     from napari_volume_cropper import _tool
     assert _tool.version() == vc.__version__
-    before = sys.dont_write_bytecode
-    try:
-        crop_gui = _tool.import_tool()
-        assert Path(crop_gui.__file__).absolute().parent.parent == HERE
-        assert str(_tool.TOOL_DIR) in sys.path
-        assert sys.dont_write_bytecode
-    finally:
-        sys.dont_write_bytecode = before
+    # import_tool sets it; monkeypatch puts the value back after the test
+    monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+    crop_gui = _tool.import_tool()
+    assert Path(crop_gui.__file__).absolute().parent.parent == HERE
+    assert str(_tool.TOOL_DIR) in sys.path
+    assert sys.dont_write_bytecode
 
 
 def _run_python(code: str) -> subprocess.CompletedProcess:
@@ -401,7 +381,8 @@ def test_source_file_of_layers():
     from napari.layers._source import layer_source
     with tempfile.TemporaryDirectory() as tmp:
         tiff = Path(tmp) / "stack.tif"
-        tifffile.imwrite(tiff, np.zeros((3, 8, 8), np.uint8))
+        tifffile.imwrite(tiff, np.zeros((3, 8, 8), np.uint8),
+                         photometric="minisblack")      # planes, not RGB
         zarr_dir = Path(tmp) / "image.zarr"
         zarr_dir.mkdir()
         (zarr_dir / "zarr.json").write_text("{}")
@@ -447,66 +428,57 @@ def test_crop_of_layers_is_a_checked_ome_tiff():
                        s[2]:s[2] + crop.shape[2], s[3]:s[3] + crop.shape[3]])
 
 
-class _Patched:
-    """Answers the windows' dialogs in the tests (and puts things back)."""
-
-    def __init__(self, crop_gui, accept_load=True, choose=None):
-        from qtpy.QtWidgets import QMessageBox
-        self.crop_gui, self.messages = crop_gui, []
-        self.saved = [(crop_gui.FileLoadDialog, "exec"),
-                      (crop_gui, "_choose"), (crop_gui, "open_window"),
-                      (QMessageBox, "information"),
-                      (QMessageBox, "warning"), (QMessageBox, "critical"),
-                      (crop_gui.QMessageBox, "information"),
-                      (crop_gui.QMessageBox, "warning"),
-                      (crop_gui.QMessageBox, "critical")]
-        self.saved = [(o, n, getattr(o, n)) for o, n in self.saved]
-        crop_gui.FileLoadDialog.exec = (lambda self: 1) if accept_load \
-            else (lambda self: 0)
-        crop_gui._choose = lambda *a, **k: choose
-        opener = self.saved[2][2]
-        crop_gui.open_window = lambda *a, **k: opener(*a, show=False, **k)
-        record = staticmethod(lambda *a, **k: self.messages.append(a[1:3]))
-        QMessageBox.information = QMessageBox.warning = record
-        QMessageBox.critical = record
-        crop_gui.QMessageBox.information = record
-        crop_gui.QMessageBox.warning = crop_gui.QMessageBox.critical = record
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        for owner, name, value in self.saved:
-            setattr(owner, name, value)
+def _answer_dialogs(mp, crop_gui, accept_load=True, choose=None):
+    """Answer the windows' dialogs in a test, with pytest's MonkeyPatch `mp`
+    (which puts everything back at the end of its block): "What to load"
+    gets OK (or Cancel), the plugin's question gets `choose`, new windows
+    are hidden, and message boxes are recorded instead of shown. Returns
+    the list of the messages: (title, text)."""
+    from qtpy.QtWidgets import QMessageBox
+    messages = []
+    mp.setattr(crop_gui.FileLoadDialog, "exec",
+               (lambda self: 1) if accept_load else (lambda self: 0))
+    mp.setattr(crop_gui, "_choose", lambda *a, **k: choose)
+    opener = crop_gui.open_window
+    mp.setattr(crop_gui, "open_window",
+               lambda *a, **k: opener(*a, show=False, **k))
+    record = staticmethod(lambda *a, **k: messages.append(a[1:3]))
+    for owner in (QMessageBox, crop_gui.QMessageBox):
+        for name in ("information", "warning", "critical"):
+            mp.setattr(owner, name, record)
+    return messages
 
 
-def _user_window(n=3):
-    """A hidden napari window with n image layers, all selected."""
-    import napari
+def _user_window(make_viewer, n=3):
+    """A hidden napari window with n image layers, all selected (closed by
+    the make_viewer fixture after the test)."""
     data, layers = _layers(n=n)
-    viewer = napari.Viewer(show=False)
+    viewer = make_viewer()
     for layer in layers:
         viewer.add_layer(layer)
     viewer.layers.selection.update(set(viewer.layers))
     return viewer, data
 
 
-def test_command_opens_a_new_window_and_leaves_the_users_alone():
+def test_command_opens_a_new_window_and_leaves_the_users_alone(
+        make_viewer, qtbot):
     import napari
     from napari.utils._proxies import PublicOnlyProxy
     from napari_volume_cropper import _commands, _tool
     crop_gui = _tool.import_tool()
-    viewer, data = _user_window()
+    viewer, data = _user_window(make_viewer)
     buttons = viewer.window._qt_viewer.viewerButtons
     names = [layer.name for layer in viewer.layers]
     windows = len(crop_gui._WINDOWS)
     try:
-        with _Patched(crop_gui) as patched, warnings.catch_warnings():
+        with pytest.MonkeyPatch.context() as mp, \
+                warnings.catch_warnings():
+            messages = _answer_dialogs(mp, crop_gui)
             warnings.simplefilter("error", FutureWarning)
             assert _commands.crop_selected_layers(PublicOnlyProxy(viewer)) \
                 is None
-            _pump()
-            assert len(crop_gui._WINDOWS) == windows + 1, patched.messages
+            qtbot.wait(300)
+            assert len(crop_gui._WINDOWS) == windows + 1, messages
             tool_viewer, panel = crop_gui._WINDOWS[-1]
             assert tool_viewer is not viewer
             assert np.array_equal(np.asarray(panel.image.levels[0].array[:]),
@@ -522,44 +494,48 @@ def test_command_opens_a_new_window_and_leaves_the_users_alone():
             # the tool's own)
             assert not _commands.open_layers_in_new_window(
                 PublicOnlyProxy(tool_viewer))
-            assert "Volume Cropper window" in patched.messages[-1][1]
+            assert "Volume Cropper window" in messages[-1][1]
             # closing the tool window lets its image go
             image = weakref.ref(panel.image.levels[0].array)
             tool_viewer.close()
             del panel, tool_viewer
-            _pump()
+            qtbot.wait(300)
             gc.collect()
             assert len(crop_gui._WINDOWS) == windows
             assert image() is None, "the closed window's image was kept"
         # Cancel in "What to load": no empty window is left
-        with _Patched(crop_gui, accept_load=False):
+        with pytest.MonkeyPatch.context() as mp:
+            _answer_dialogs(mp, crop_gui, accept_load=False)
             assert not _commands.open_layers_in_new_window(viewer)
-            _pump()
+            qtbot.wait(300)
             assert len(crop_gui._WINDOWS) == windows
         assert napari.current_viewer() is not None
     finally:
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_use_this_window_turns_it_into_the_tool():
+def test_use_this_window_turns_it_into_the_tool(make_viewer, qtbot):
     from napari.utils._proxies import PublicOnlyProxy
     from napari_volume_cropper import _tool
     from napari_volume_cropper._widget import VolumeCropperPanel
     from qtpy.QtWidgets import QDockWidget
     crop_gui = _tool.import_tool()
-    viewer, data = _user_window(n=2)
+    viewer, data = _user_window(make_viewer, n=2)
     try:
         panel = VolumeCropperPanel(PublicOnlyProxy(viewer))
         viewer.window.add_dock_widget(panel, name="Volume Cropper")
         assert "nuclei, membranes" in panel.selection_label.text()
-        with _Patched(crop_gui, choose=None):          # Cancel: nothing
+        with pytest.MonkeyPatch.context() as mp:      # Cancel: nothing
+            _answer_dialogs(mp, crop_gui, choose=None)
             panel._use_this_window()
             assert not crop_gui.is_tool_viewer(viewer)
-        with _Patched(crop_gui, choose="Use this window") as patched:
+        with pytest.MonkeyPatch.context() as mp:
+            messages = _answer_dialogs(mp, crop_gui,
+                                       choose="Use this window")
             panel._use_this_window()
-            _pump()
-            assert crop_gui.is_tool_viewer(viewer), patched.messages
+            qtbot.wait(300)
+            assert crop_gui.is_tool_viewer(viewer), messages
             tool = [w for v, w in crop_gui._WINDOWS if v is viewer][0]
             # the tool's panel sits next to the views (not in a dock that
             # could be closed); the small panel's dock is gone
@@ -577,10 +553,10 @@ def test_use_this_window_turns_it_into_the_tool():
             # a second time (e.g. from a new panel): refused
             again = VolumeCropperPanel(PublicOnlyProxy(viewer))
             again._use_this_window()
-            assert "already" in patched.messages[-1][1]
+            assert "already" in messages[-1][1]
     finally:
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 class _Event:
@@ -594,65 +570,65 @@ class _Event:
         self.ignored = True
 
 
-def _tool_window_with_image(crop_gui, data):
+def _tool_window_with_image(tool_window, qtbot, crop_gui, data):
     """A hidden Volume Cropper window with `data` read into memory."""
     from napari.layers import Image
-    with _Patched(crop_gui):
-        tool_viewer, panel = crop_gui.open_window()
+    with pytest.MonkeyPatch.context() as mp:
+        _answer_dialogs(mp, crop_gui)
+        tool_viewer, panel = tool_window()
         assert panel.open_layers([Image(data[0], name="nuclei")])
-    _pump()
+    qtbot.wait(300)
     return tool_viewer, panel
 
 
-def test_closing_a_window_frees_its_image():
+def test_closing_a_window_frees_its_image(tool_window, qtbot,
+                                          monkeypatch):
     """However a Volume Cropper window is closed (its X, or napari's File >
     Close Window), napari's Viewer.close() runs, and the image (read into
     memory) is let go."""
     from napari_volume_cropper import _tool
     crop_gui = _tool.import_tool()
     data, _ = _layers(n=1)
-    saved = crop_gui._napari_may_close
-    crop_gui._napari_may_close = lambda window: True
-    try:
-        for how in ("X", "Close Window"):
-            tool_viewer, panel = _tool_window_with_image(crop_gui, data)
-            image = weakref.ref(panel.image.levels[0].array)
-            window = tool_viewer.window._qt_window
-            if how == "X":
-                event = _Event()
-                assert panel._close_guard.on_close(window, event, True)
-                assert event.ignored          # napari's close comes next
-            else:
-                window.close()                # not spontaneous
-            del panel
-            _pump(1.0)                    # napari's close, then Qt's delete
+    monkeypatch.setattr(crop_gui, "_napari_may_close", lambda window: True)
+    for how in ("X", "Close Window"):
+        tool_viewer, panel = _tool_window_with_image(tool_window, qtbot, crop_gui, data)
+        image = weakref.ref(panel.image.levels[0].array)
+        window = tool_viewer.window._qt_window
+        if how == "X":
+            event = _Event()
+            assert panel._close_guard.on_close(window, event, True)
+            assert event.ignored          # napari's close comes next
+        else:
+            window.close()                # not spontaneous
+        del panel
+        # napari's close, then Qt's delete: the window is forgotten (the
+        # condition gets the viewer as an argument, and is dropped after)
+        qtbot.waitUntil(lambda v=tool_viewer: not crop_gui.is_tool_viewer(v),
+                        timeout=10_000)
+        del tool_viewer, window
+
+        def image_let_go():          # (napari lets go step by step)
             gc.collect()
-            assert not crop_gui.is_tool_viewer(tool_viewer), how
-            del tool_viewer, window
-            for _ in range(10):           # (napari lets go step by step)
-                gc.collect()
-                if image() is None:
-                    break
-                _pump(0.2)
             assert image() is None, f"{how}: the image was kept"
-    finally:
-        crop_gui._napari_may_close = saved
+
+        qtbot.waitUntil(image_let_go, timeout=10_000)
 
 
-def test_window_not_closed_during_a_crop_without_asking():
+def test_window_not_closed_during_a_crop_without_asking(tool_window, qtbot,
+                                                        monkeypatch):
     from napari_volume_cropper import _tool
     crop_gui = _tool.import_tool()
     data, _ = _layers(n=1)
-    tool_viewer, panel = _tool_window_with_image(crop_gui, data)
+    tool_viewer, panel = _tool_window_with_image(tool_window, qtbot, crop_gui, data)
     window = tool_viewer.window._qt_window
     guard = panel._close_guard
     answers, stopped = [], []
-    saved = crop_gui._confirm
     panel._cancel_crop = lambda: (stopped.append(1),
                                   setattr(panel, "_busy", False))
     try:
         panel._busy = True                 # as while a crop is written
-        crop_gui._confirm = lambda *a: answers.append(a[1]) or False
+        monkeypatch.setattr(crop_gui, "_confirm",
+                            lambda *a: answers.append(a[1]) or False)
         event = _Event()
         assert guard.on_close(window, event, True)       # the X: asked
         assert answers == ["A crop is running"] and event.ignored
@@ -664,21 +640,20 @@ def test_window_not_closed_during_a_crop_without_asking():
         assert answers == ["A crop is running"] and stopped
         # the X with "Yes": stopped, then closed through Viewer.close()
         panel._busy, stopped[:] = True, []
-        crop_gui._confirm = lambda *a: True
+        monkeypatch.setattr(crop_gui, "_confirm", lambda *a: True)
         tool_viewer.add_image(np.zeros((4, 4)))     # (layers again)
         event = _Event()
         assert guard.on_close(window, event, True) and stopped
-        _pump(0.5)
-        assert not crop_gui.is_tool_viewer(tool_viewer)
+        qtbot.waitUntil(lambda: not crop_gui.is_tool_viewer(tool_viewer),
+                        timeout=10_000)
     finally:
-        crop_gui._confirm = saved
         if crop_gui.is_tool_viewer(tool_viewer):
             panel._busy = False
             tool_viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_use_this_window_while_it_shows_3d():
+def test_use_this_window_while_it_shows_3d(make_viewer, qtbot):
     """(The 0.17.0 review) "Use this window…" in a window that shows 3D,
     a grid and transposed axes: opening the image there crashed (a 2D
     layer in a 3D canvas); now the window is set back to plain 2D first,
@@ -687,33 +662,35 @@ def test_use_this_window_while_it_shows_3d():
     from napari_volume_cropper import _tool
     from napari_volume_cropper._widget import VolumeCropperPanel
     crop_gui = _tool.import_tool()
-    viewer, _ = _user_window(n=2)
+    viewer, _ = _user_window(make_viewer, n=2)
     viewer.dims.ndisplay = 3
-    viewer.grid.enabled = True
+    viewer.canvas.grid.enabled = True
     viewer.dims.order = (0, 2, 1)
     try:
         panel = VolumeCropperPanel(PublicOnlyProxy(viewer))
         viewer.window.add_dock_widget(panel, name="Volume Cropper")
-        with _Patched(crop_gui, choose="Use this window") as patched:
+        with pytest.MonkeyPatch.context() as mp:
+            messages = _answer_dialogs(mp, crop_gui,
+                                       choose="Use this window")
             panel._use_this_window()
-            _pump()
+            qtbot.wait(300)
             tool = [w for v, w in crop_gui._WINDOWS if v is viewer][0]
-            assert tool.image is not None, patched.messages
-            assert viewer.dims.ndisplay == 2 and not viewer.grid.enabled
+            assert tool.image is not None, messages
+            assert viewer.dims.ndisplay == 2 and not viewer.canvas.grid.enabled
             image = tool.image
             tool._box_added({a: (lo + 0.3 * (hi - lo), lo + 0.6 * (hi - lo))
                              for a, (lo, hi) in ((a, image.extent(a)) for a
                                                  in image.range_axes)},
                             ("y", "x"), None)
-            _pump()
+            qtbot.wait(300)
             tool._change_what_to_load()
-            _pump()
+            qtbot.wait(300)
             assert len(tool.ortho.boxes) == len(tool.boxes) == 1
     finally:
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["plugin"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

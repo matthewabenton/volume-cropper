@@ -5,7 +5,7 @@ Qt shows text that looks like HTML as HTML, and an <img src="..."> tag in
 it makes Qt read the file it names (on Windows also from a network share,
 which makes Windows send the user's login to that computer). Names from
 image and regions files reach labels, message boxes, tooltips and napari's
-layer names. Run with ``python run_all_tests.py text`` (or this file alone;
+layer names. Run with ``python -m pytest tests/test_qt_text.py`` (or this file alone;
 no window is shown). They check that:
 - Qt's own label does read the picture an <img> tag names (the premise),
   while the tool's QLabel and QMessageBox show such text as it is;
@@ -15,15 +15,10 @@ no window is shown). They check that:
 - the "What to load" summary escapes what it takes from the file.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import tempfile
 
-from napari.qt import get_qapp       # (napari's: its OpenGL settings first)
 from qtpy import QtWidgets
 from qtpy.QtCore import Qt, QUrl
 from qtpy.QtGui import QImage, QTextDocument
@@ -41,8 +36,7 @@ def _picture_tag(folder: Path) -> str:
     return f'<img src="{QUrl.fromLocalFile(str(path)).toString()}">'
 
 
-def test_labels_and_message_boxes_show_names_as_they_are():
-    get_qapp()
+def test_labels_and_message_boxes_show_names_as_they_are(qapp):
     with tempfile.TemporaryDirectory() as tmp:
         name = "x" + _picture_tag(Path(tmp))
         qts = QtWidgets.QLabel(name)          # Qt's own: decides by the text
@@ -57,10 +51,9 @@ def test_labels_and_message_boxes_show_names_as_they_are():
         box.deleteLater()
 
 
-def test_message_boxes_answer_as_qts_do():
+def test_message_boxes_answer_as_qts_do(qapp):
     """warning, critical, information and question take Qt's arguments and
     give the button clicked; the text is shown as it is."""
-    get_qapp()
     button = qt_text.QMessageBox.StandardButton
     seen = []
 
@@ -89,8 +82,7 @@ def test_message_boxes_answer_as_qts_do():
     assert seen[0][1] == "<b>Sure?</b>" and seen[2][2] == "warning"
 
 
-def test_literal_and_defang_keep_the_text():
-    get_qapp()
+def test_literal_and_defang_keep_the_text(qapp):
     text = 'a <img src="x.png"> & <b>b</b>\nsecond line'
     document = QTextDocument()
     document.setHtml(qt_text.literal(text))
@@ -103,11 +95,10 @@ def test_literal_and_defang_keep_the_text():
         assert label.sizeHint().height() < 100, label.sizeHint()
 
 
-def test_load_dialog_summary_escapes_the_file_name():
+def test_load_dialog_summary_escapes_the_file_name(qapp):
     """The "What to load" summary is formatted (bold): the image's name
     goes in escaped, so it shows as it is ("&" here; "<" and ">" cannot
     be in a Windows file name, but in a Linux or Mac one)."""
-    get_qapp()
     from test_volume_cropper import make_test_image
     from volume_cropper import core as vc
     from volume_cropper.load_dialog import image_summary
@@ -122,5 +113,5 @@ def test_load_dialog_summary_escapes_the_file_name():
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["text"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

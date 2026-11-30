@@ -1,7 +1,7 @@
 """Tests for the panel's 0.15.0 changes (the user's test round of
 2026-11-07), in hidden windows.
 
-Run with ``python run_all_tests.py panel`` (or this file alone). They check
+Run with ``python -m pytest tests/test_panel.py`` (or this file alone). They check
 that:
 - the Output group has no settings for the smallest level, parallel
   workers or keeping the position any more (crops use fixed values);
@@ -16,15 +16,9 @@ that:
   selected one.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import tempfile
-import time
-from pathlib import Path
 
 import numpy as np
 
@@ -32,26 +26,17 @@ from volume_cropper import core as vc
 from test_volume_cropper import make_test_image
 
 
-def _pump(seconds=0.3):
-    from qtpy.QtWidgets import QApplication
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.01)
-
-
-def _window_with_image(path):
-    from volume_cropper import crop_gui
+def _window_with_image(tool_window, qtbot, path):
     from volume_cropper.load_dialog import LoadChoice
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     panel.open_image(path, choice=LoadChoice())
-    _pump()
+    qtbot.wait(300)
     return viewer, panel
 
 
-def test_output_settings_removed():
+def test_output_settings_removed(tool_window, qtbot):
     from volume_cropper import crop_gui
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         for name in ("min_size_spin", "workers_spin", "keep_position_check",
                      "tiff_check"):
@@ -60,20 +45,20 @@ def test_output_settings_removed():
         assert crop_gui.KEEP_POSITION is True
     finally:
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_wheel_scrolls_the_panel_not_the_values():
+def test_wheel_scrolls_the_panel_not_the_values(tool_window, qtbot):
     from qtpy.QtCore import QPoint, QPointF, Qt
     from qtpy.QtGui import QWheelEvent
     from qtpy.QtWidgets import QAbstractSpinBox, QApplication, QComboBox
 
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = _window_with_image(Path(tmp) / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, Path(tmp) / "src.zarr")
         try:
             panel._add_box()                     # range fields appear
-            _pump()
+            qtbot.wait(300)
             fields = (panel.findChildren(QAbstractSpinBox)
                       + panel.findChildren(QComboBox))
             assert fields
@@ -88,19 +73,18 @@ def test_wheel_scrolls_the_panel_not_the_values():
                                 Qt.KeyboardModifier.NoModifier,
                                 Qt.ScrollPhase.NoScrollPhase, False)
             QApplication.sendEvent(spin, event)
-            _pump(0.1)
+            qtbot.wait(100)
             assert spin.value() == before, "the wheel changed a value"
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_save_as_tiff_button():
-    from volume_cropper import crop_gui
+def test_save_as_tiff_button(tool_window, qtbot):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         make_test_image(tmp / "src.zarr")
-        viewer, panel = _window_with_image(tmp / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, tmp / "src.zarr")
         try:
             combo = panel.tiff_level_combo
             assert combo.itemText(0).startswith("full resolution: ")
@@ -113,26 +97,29 @@ def test_save_as_tiff_button():
             assert "Save as TIFF: level 1" in panel.plan_label.text()
             panel.out_edit.setText(str(tmp / "out"))
             panel._crop(False, tiff_only=True)
-            end = time.time() + 60
-            _pump(0.3)
-            while time.time() < end and not panel.tiff_button.isEnabled():
-                _pump(0.2)
-            _pump(0.3)
-            assert "checked OK" in panel.status.text(), panel.status.text()
+            # the TIFF is written in a background thread: wait (at most a
+            # minute) until the button is usable again and the check says OK
+
+            def tiff_written():
+                assert panel.tiff_button.isEnabled()
+                assert "checked OK" in panel.status.text(), \
+                    panel.status.text()
+
+            qtbot.waitUntil(tiff_written, timeout=60_000)
             assert sorted(p.name for p in (tmp / "out").iterdir()) == [
                 "src_cube_level1.tif"]           # no .zarr, no temp folder
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_crossing_marks_in_their_views_colours():
+def test_crossing_marks_in_their_views_colours(tool_window, qtbot):
     """0.16.0: the × marks in a view are drawn in the colour of the view
     whose polygon they come from (blue XY, green XZ, red YZ)."""
     from volume_cropper import ortho_views as ov
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = _window_with_image(Path(tmp) / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, Path(tmp) / "src.zarr")
         try:
             ortho = panel.ortho
             xz, yz = ortho.views["XZ"].plane, ortho.views["YZ"].plane
@@ -165,7 +152,7 @@ def test_crossing_marks_in_their_views_colours():
                     (y, x, color)
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 def test_thin_points():
@@ -181,7 +168,7 @@ def test_thin_points():
     assert len(ov.thin_points(np.zeros((0, 2)), 3.0)) == 0
 
 
-def test_crossing_marks_thinned_and_switched_off():
+def test_crossing_marks_thinned_and_switched_off(tool_window, qtbot):
     """0.20.0 (the user's choice, A and D): where × marks crowd, as with
     the Autocropper's 40 outlines per slice, the marks of each view are
     thinned to ov.MARK_SPACING on screen, but a view's marks never hide
@@ -190,7 +177,7 @@ def test_crossing_marks_thinned_and_switched_off():
     from volume_cropper import ortho_views as ov
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = _window_with_image(Path(tmp) / "src.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot, Path(tmp) / "src.zarr")
         try:
             ortho = panel.ortho
             view = ortho.views["XZ"]
@@ -239,10 +226,10 @@ def test_crossing_marks_thinned_and_switched_off():
             assert len(marks(1.0)[0]) == len(centres)
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_layer_list_row_without_data():
+def test_layer_list_row_without_data(tool_window, qtbot):
     """The user's report (2026-11-08): opening another image ended in
     "AttributeError: 'NoneType' object has no attribute 'height'" in
     napari's LayerDelegate._paint_loading, which napari reaches for a row
@@ -254,8 +241,7 @@ def test_layer_list_row_without_data():
     from qtpy.QtGui import QPainter, QPixmap, QStandardItem, QStandardItemModel
     from qtpy.QtWidgets import QStyleOptionViewItem
 
-    from volume_cropper import crop_gui
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         delegate = viewer.window._qt_viewer.layers.itemDelegate()
         assert getattr(delegate, "_volume_cropper_guard", False)
@@ -277,31 +263,31 @@ def test_layer_list_row_without_data():
             painter.end()
     finally:
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_no_tiff_button_for_files():
+def test_no_tiff_button_for_files(tool_window, qtbot):
     """A file read into memory: its crops are TIFFs, so no "Save as
     TIFF…" and no TIFF resolution."""
     import tifffile
 
-    from volume_cropper import crop_gui
     from volume_cropper import file_images as fi
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "stack.tif"
-        tifffile.imwrite(path, np.zeros((4, 16, 16), np.uint16))
-        viewer, panel = crop_gui.open_window(show=False)
+        tifffile.imwrite(path, np.zeros((4, 16, 16), np.uint16),
+                         photometric="minisblack")      # planes, not RGB
+        viewer, panel = tool_window()
         try:
             panel.open_image(path, file_choice=fi.FileChoice())
-            _pump()
+            qtbot.wait(300)
             assert not panel.tiff_button.isVisibleTo(panel)
             assert not panel.tiff_level_combo.isVisibleTo(panel)
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_polygon_without_area_is_refused():
+def test_polygon_without_area_is_refused(tool_window, qtbot):
     """(The user's choice of 2026-11-10) A polygon with (almost) no area,
     e.g. three clicks on a line, is not used (the shape would narrow to
     nothing there): no region is made, and the panel says why; an edit
@@ -309,54 +295,54 @@ def test_polygon_without_area_is_refused():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             flat = [(10.0, 5.0), (10.0, 10.0), (10.0, 15.0)]
             panel._box_added({"y": (10.0, 10.0), "x": (5.0, 15.0)},
                              ("y", "x"), flat)
-            _pump()
+            qtbot.wait(300)
             assert panel.boxes == [], panel.boxes
             assert "no area" in panel.status.text()
             good = [(5.0, 5.0), (5.0, 15.0), (15.0, 15.0), (15.0, 5.0)]
             panel._box_added({"y": (5.0, 15.0), "x": (5.0, 15.0)},
                              ("y", "x"), good)
-            _pump()
+            qtbot.wait(300)
             box = panel.boxes[0]
             before = vc.normalize_outlines(box.outlines)
             plane, keys = next(iter(box.outlines.items()))
             key = next(iter(keys))
             panel._boxes_changed({0: ({}, flat, key)}, plane)
-            _pump()
+            qtbot.wait(300)
             assert vc.normalize_outlines(box.outlines) == before
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_level_shown_with_channel_0_hidden():
+def test_level_shown_with_channel_0_hidden(tool_window, qtbot):
     """(The 0.17.0 review) napari does not load hidden layers, and the
     level shown was taken from channel 0: with it hidden, the views'
     titles and the "Auto" entry kept an old level (or none)."""
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             ortho = panel.ortho
             ortho.set_channel_visible(0, False)
-            _pump()
+            qtbot.wait(300)
             ortho.set_2d_level(1, False)
-            _pump()
+            qtbot.wait(300)
             xy = ortho.views["XY"]
             assert ortho.current_level(xy) == 1
             assert ortho._levels_shown.get("XY") == 1
             assert "level 1" in xy.title.text(), xy.title.text()
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_select_several_regions_and_polygons_and_delete():
+def test_select_several_regions_and_polygons_and_delete(tool_window, qtbot):
     """(0.18.0, the user's wish) Several regions, and several polygons,
     can be selected (Ctrl/Shift+click, Ctrl+A) and deleted at once; the
     panel asks first if there are several. The region clicked last is the
@@ -369,7 +355,7 @@ def test_select_several_regions_and_polygons_and_delete():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             for k in range(4):
                 panel._new_box({"y": (5.0 + k, 30.0), "x": (5.0, 30.0)})
@@ -384,7 +370,7 @@ def test_select_several_regions_and_polygons_and_delete():
             regions.item(3).setSelected(True)
             regions.setCurrentRow(
                 3, QItemSelectionModel.SelectionFlag.NoUpdate)
-            _pump(0.1)
+            qtbot.wait(100)
             assert panel._selected() == 3
             assert selected_rows(regions) == {0, 1, 3}
             assert regions.item(3).font().bold()
@@ -393,7 +379,7 @@ def test_select_several_regions_and_polygons_and_delete():
             assert selected_rows(regions) == {0, 1, 3}
             # Ctrl+click on the selected region takes it out
             regions.item(3).setSelected(False)
-            _pump(0.1)
+            qtbot.wait(100)
             assert panel._selected() == 1, panel._selected()
             assert selected_rows(regions) == {0, 1}
             assert regions.item(1).font().bold()
@@ -437,21 +423,20 @@ def test_select_several_regions_and_polygons_and_delete():
         finally:
             crop_gui._confirm = confirm
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_level_shown_while_another_image_opens_at_a_coarse_level():
+def test_level_shown_while_another_image_opens_at_a_coarse_level(tool_window, qtbot):
     """(0.18.0, the user's IndexError of 2026-11-13) Opening a second image
     at level 3 sets that choice before the first image's layers are
     replaced; a layer of the first one showing its level 1 then reported
     levels[1] of the new choice [3]. Each layer now keeps the levels it was
     built with; then opening at level 3 works and fits the views."""
-    from volume_cropper import ortho_views as ov
     from volume_cropper.load_dialog import LoadChoice
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             ortho = panel.ortho
             n = ortho.region.n_levels
@@ -467,15 +452,15 @@ def test_level_shown_while_another_image_opens_at_a_coarse_level():
             assert ortho._levels_shown["XZ"] == 1
             # the whole opening at the coarsest level
             panel.open_image(path, choice=LoadChoice(level_2d=n - 1))
-            _pump()
+            qtbot.wait(300)
             assert ortho.views["XZ"].channel_layers[0].vc_levels == (n - 1,)
             assert set(ortho._levels_shown.values()) == {n - 1}
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_opening_zooms_to_the_chosen_level():
+def test_opening_zooms_to_the_chosen_level(tool_window, qtbot):
     """(0.18.0, the user's wish) Opening with a chosen 2D resolution zooms
     the 2D views in to one voxel of that level per screen pixel, centred on
     the image (napari then shows that level); with Auto, or if the image
@@ -485,7 +470,7 @@ def test_opening_zooms_to_the_chosen_level():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             ortho = panel.ortho
             # small canvases, so that the image does not fit at level 0
@@ -518,14 +503,14 @@ def test_opening_zooms_to_the_chosen_level():
             opened(0)
             before = ov.camera(ortho.views["XY"].model).zoom
             ortho.set_2d_level(1, False)
-            _pump()
+            qtbot.wait(300)
             assert ov.camera(ortho.views["XY"].model).zoom == before
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_channels_part_and_auto_contrast():
+def test_channels_part_and_auto_contrast(tool_window, qtbot):
     """(0.18.0, the user's wish) The Channels list: a row per channel whose
     tick box shows it in all views and whose menu sets its colour (and
     follows napari's); a click chooses the channel for Levels (and the
@@ -535,7 +520,7 @@ def test_channels_part_and_auto_contrast():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             ortho, channels, levels = panel.ortho, panel.channels, \
                 panel.levels
@@ -543,42 +528,42 @@ def test_channels_part_and_auto_contrast():
             assert channels.list.count() == 3 == len(panel.show_checks)
             # show / hide
             panel.show_checks[1].setChecked(False)
-            _pump(0.2)
+            qtbot.wait(200)
             assert not xy[1].visible and not ortho.display[1]["visible"]
             assert not ortho.views["XZ"].channel_layers[1].visible
             xy[1].visible = True                      # napari's eye icon
-            _pump(0.2)
+            qtbot.wait(200)
             assert panel.show_checks[1].isChecked()
             # colours
             combo = channels.colour_combos[0]
             own = ortho.display[0]["colormap"]
             combo.setCurrentIndex(combo.findData("magenta"))
             combo.activated.emit(combo.currentIndex())
-            _pump(0.2)
+            qtbot.wait(200)
             assert xy[0].colormap.name == "magenta"
             assert ortho.views["YZ"].channel_layers[0].colormap.name == \
                 "magenta"
             combo.setCurrentIndex(combo.findData("own"))
             combo.activated.emit(combo.currentIndex())
-            _pump(0.2)
+            qtbot.wait(200)
             assert np.allclose(xy[0].colormap.colors, own.colors)
             xy[2].colormap = "cyan"                    # napari's controls
-            _pump(0.2)
+            qtbot.wait(200)
             assert channels.colour_combos[2].currentData() == "cyan"
             # choosing the channel for Levels, both ways
             channels.list.setCurrentRow(2)
-            _pump(0.2)
+            qtbot.wait(200)
             assert levels.channel == 2
             assert levels.channel_name.text().startswith("2:")
             levels.channel_combo.setCurrentIndex(1)    # (napari's list)
-            _pump(0.2)
+            qtbot.wait(200)
             assert channels.list.currentRow() == 1
 
             # auto-contrast once: the range of what the XY view shows
             layer = xy[1]
             layer.contrast_limits = (0, 10)
             levels.auto_once.click()
-            _pump(0.2)
+            qtbot.wait(200)
             assert tuple(layer.contrast_limits) != (0.0, 10.0)
             raw = np.asarray(layer._slice.image.raw)
             assert np.allclose(layer.contrast_limits,
@@ -587,23 +572,23 @@ def test_channels_part_and_auto_contrast():
             levels.auto_continuous.click()
             assert layer.auto_contrast
             levels.max_spin.setValue(2000)
-            _pump(0.2)
+            qtbot.wait(200)
             assert not layer.auto_contrast
             assert not levels.auto_continuous.isChecked()
             # reset: the starting contrast and gamma 1
             layer.gamma = 0.5
             layer.contrast_limits = (0, 50)
             levels.auto_reset.click()
-            _pump(0.2)
+            qtbot.wait(200)
             start = ov.channel_contrast(panel.image, 1, ortho.region)
             assert np.allclose(layer.contrast_limits, start)
             assert layer.gamma == 1.0
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_drawing_tool_buttons():
+def test_drawing_tool_buttons(tool_window, qtbot):
     """(0.18.0, the user's wish) The drawing tools under Crop regions set
     the tool in all 2D views and show the one in use (also when chosen by
     its key); Delete shape deletes the selected shape (a rectangle: its
@@ -612,35 +597,35 @@ def test_drawing_tool_buttons():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "src.zarr"
         make_test_image(path)
-        viewer, panel = _window_with_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
         try:
             ortho = panel.ortho
             panel.tool_buttons["add_polygon"].click()
-            _pump(0.1)
+            qtbot.wait(100)
             for name in ov.VIEWS_2D:
                 assert str(ortho.views[name].shapes.mode) == "add_polygon"
             checked = [m for m, b in panel.tool_buttons.items()
                        if b.isChecked()]
             assert checked == ["add_polygon"], checked
             ortho.set_tool("select")                   # as its key would
-            _pump(0.1)
+            qtbot.wait(100)
             assert panel.tool_buttons["select"].isChecked()
             assert not panel.tool_buttons["add_polygon"].isChecked()
             # Delete shape: the region's rectangle selected in XY
             i = panel._new_box({"y": (5.0, 20.0), "x": (5.0, 20.0)})
             panel._refresh(select=i)
-            _pump(0.2)
+            qtbot.wait(200)
             xy = ortho.views["XY"]
             shape = xy.shape_boxes.index(i)
             xy.shapes.selected_data = {shape}
             ortho.delete_selected_shapes()
-            _pump(0.2)
+            qtbot.wait(200)
             assert panel.boxes == [], panel.boxes
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["panel"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

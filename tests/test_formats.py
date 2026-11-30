@@ -18,11 +18,7 @@ Run with pytest (``pytest test_formats.py``) or without it
   Overwrite and only if they are the tool's own.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import copy
 import json
@@ -30,7 +26,6 @@ import tempfile
 import threading
 import warnings
 import zipfile
-from pathlib import Path
 
 import numpy as np
 import zarr
@@ -707,9 +702,5 @@ def test_command_line_with_zipped_collection():
 
 
 if __name__ == "__main__":
-    tests = [f for name, f in sorted(globals().items())
-             if name.startswith("test_") and callable(f)]
-    for test in tests:
-        test()
-        print("PASS", test.__name__)
-    print(f"all {len(tests)} tests passed")
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

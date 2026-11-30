@@ -2,7 +2,7 @@
 opengl_egl.py). On Linux desktops without a graphics card (BARD), Qt draws
 through EGL; napari draws through PyOpenGL, which asked GLX for the current
 context, found none, and nothing was drawn. The fix makes PyOpenGL ask Qt.
-Run with ``python run_all_tests.py opengl`` (or this file alone; no window
+Run with ``python -m pytest tests/test_opengl_egl.py`` (or this file alone; no window
 is shown). They check that:
 - the fix is applied only on Linux with Qt's EGL route, nowhere else, and
   a failure to apply it is reported, not raised;
@@ -16,26 +16,19 @@ is shown). They check that:
   and that file starts napari.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import contextlib
-import io
 import os
 import subprocess
-import tempfile
 
-from napari.qt import get_qapp       # (napari's: its OpenGL settings first)
+import pytest
 from qtpy import sip
 from qtpy.QtGui import QOffscreenSurface, QOpenGLContext
 
 from volume_cropper import opengl_egl
 
 TOOL = Path(__file__).resolve().parents[1]
-_MISSING = object()
 
 
 def test_only_where_qt_draws_through_egl():
@@ -54,35 +47,29 @@ def test_only_where_qt_draws_through_egl():
                 for name in opengl_egl._NAMES] == before
 
 
-def test_a_failure_is_reported_not_raised():
+def test_a_failure_is_reported_not_raised(monkeypatch, capsys):
     def broken():
         raise ImportError("no sip here")
 
-    needed, use = opengl_egl.needed, opengl_egl.use_qt_context
-    try:
-        opengl_egl.needed = lambda: True
-        opengl_egl.use_qt_context = broken
-        printed = io.StringIO()
-        with contextlib.redirect_stderr(printed):
-            assert opengl_egl.set_up() is False
-        assert "could not let PyOpenGL use Qt's OpenGL context" in \
-            printed.getvalue(), printed.getvalue()
-    finally:
-        opengl_egl.needed, opengl_egl.use_qt_context = needed, use
+    monkeypatch.setattr(opengl_egl, "needed", lambda: True)
+    monkeypatch.setattr(opengl_egl, "use_qt_context", broken)
+    assert opengl_egl.set_up() is False
+    printed = capsys.readouterr().err
+    assert "could not let PyOpenGL use Qt's OpenGL context" in printed,         printed
 
 
-def test_pyopengl_finds_qts_context():
+def test_pyopengl_finds_qts_context(qapp, monkeypatch):
     from OpenGL import GL, contextdata, error, platform
-    get_qapp()
     surface = QOffscreenSurface()        # a context without a window
     surface.create()
     context = QOpenGLContext()
     assert context.create(), "no OpenGL context on this computer"
-    # PyOpenGL's own lookups, to put back afterwards: the other tests run
-    # in the same Python.
-    saved = {name: (getattr(platform, name),
-                    vars(platform.PLATFORM).get(name, _MISSING))
-             for name in opengl_egl._NAMES}
+    # monkeypatch notes PyOpenGL's own lookups and puts them back after the
+    # test (the other tests run in the same Python)
+    for name in opengl_egl._NAMES:
+        monkeypatch.setattr(platform, name, getattr(platform, name))
+        monkeypatch.setattr(platform.PLATFORM, name,
+                            getattr(platform.PLATFORM, name))
     try:
         opengl_egl.use_qt_context()
         opengl_egl.use_qt_context()      # twice: no harm
@@ -93,12 +80,8 @@ def test_pyopengl_finds_qts_context():
         # No context current: PyOpenGL refuses, as before.
         context.doneCurrent()
         assert [look() for look in lookups] == [0, 0, 0, 0]
-        try:
+        with pytest.raises(error.Error, match="no valid context"):
             contextdata.getContext()
-        except error.Error as refused:
-            assert "no valid context" in str(refused), refused
-        else:
-            raise AssertionError("PyOpenGL found a context; none is current")
         # Qt's context current: PyOpenGL finds that one, by every name.
         assert context.makeCurrent(surface)
         number = sip.unwrapinstance(context)
@@ -115,15 +98,9 @@ def test_pyopengl_finds_qts_context():
         assert platform.GetCurrentContext() == 0
     finally:
         context.doneCurrent()
-        for name, (module_value, platform_value) in saved.items():
-            setattr(platform, name, module_value)
-            if platform_value is not _MISSING:
-                setattr(platform.PLATFORM, name, platform_value)
-            elif name in vars(platform.PLATFORM):
-                delattr(platform.PLATFORM, name)
 
 
-def test_start_files_apply_the_fix_before_napari():
+def test_start_files_apply_the_fix_before_napari(tmp_path):
     package = TOOL / "volume_cropper"
     for name, napari_import in (
             ("__main__.py", "from volume_cropper.crop_gui import main"),
@@ -135,15 +112,13 @@ def test_start_files_apply_the_fix_before_napari():
     assert 'run=("$here/volume_cropper/start_napari.py")' in sh
     assert "-m napari" not in sh
     # The file starts napari (here only its version: no window).
-    with tempfile.TemporaryDirectory() as tmp:
-        done = subprocess.run(
-            [sys.executable, str(package / "start_napari.py"), "--version"],
-            capture_output=True, text=True, cwd=tmp, timeout=300,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    done = subprocess.run(
+        [sys.executable, str(package / "start_napari.py"), "--version"],
+        capture_output=True, text=True, cwd=tmp_path, timeout=300,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.startswith("napari version "), done.stdout
 
-
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["opengl"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

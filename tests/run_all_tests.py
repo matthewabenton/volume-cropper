@@ -1,21 +1,22 @@
-"""Run every test of Volume Cropper and report all failures, not just the
-first.
+"""Run Volume Cropper's tests with pytest (since 2026-11-30; before, this
+was a home-made runner).
 
-Usage, in the tool folder with the volume_cropper environment active:
+Usage, in an environment with the test tools (env/environment-dev.yml):
 
-    python tests/run_all_tests.py              # all tests
-    python tests/run_all_tests.py crop         # only the crop code (no napari needed)
+    python tests/run_all_tests.py              # all tests: python -m pytest
+    python tests/run_all_tests.py crop         # only the crop code
     python tests/run_all_tests.py views clipping
+    python tests/run_all_tests.py crop -x      # stop at the first failure
 
-Each test script can also be run on its own (python tests/test_volume_cropper.py),
-but then it stops at its first failure. This runner keeps going, prints one
-line per test and a summary, and exits with 1 if any test failed (0 if all
-passed), so that it can be used in scripts.
+The short names below choose test files; options starting with "-" (and
+test names such as tests/test_docs.py::test_...) go to pytest as they are,
+for example -k WORD to choose tests by name. pytest runs every chosen test,
+reports each failure, and ends with exit code 0 only if all passed.
 """
-import importlib
 import sys
-import time
-import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
 
 # Short name -> test module.
 MODULES = {
@@ -41,44 +42,27 @@ MODULES = {
 }
 
 
-def run(names: list[str]) -> int:
-    """Run the tests of the chosen modules; return the exit code."""
-    unknown = [name for name in names if name not in MODULES]
-    if unknown:
-        print(f"Unknown: {', '.join(unknown)}; choose from "
-              f"{', '.join(MODULES)}.")
+def main(args: list[str]) -> int:
+    """Run pytest on the chosen test files (all if none); return its exit
+    code."""
+    try:
+        import pytest
+    except ImportError:
+        print("The tests need pytest and pytest-qt: make the developer "
+              "environment of env/environment-dev.yml.")
         return 2
-    # The tests never use (or change) the user's own settings
-    # (~/.volume_cropper/settings.json, 0.16.0): a fresh file of their own.
-    import os
-    import tempfile
-    if "VOLUME_CROPPER_SETTINGS" not in os.environ:
-        os.environ["VOLUME_CROPPER_SETTINGS"] = os.path.join(
-            tempfile.mkdtemp(prefix="vc_test_settings_"), "settings.json")
-    failed, total, start = [], 0, time.perf_counter()
-    for name in names:
-        module = importlib.import_module(MODULES[name])
-        tests = [getattr(module, attr) for attr in sorted(dir(module))
-                 if attr.startswith("test_") and callable(getattr(module, attr))]
-        for test in tests:
-            total += 1
-            label = f"{module.__name__}.{test.__name__}"
-            t0 = time.perf_counter()
-            try:
-                test()
-            except Exception:           # report it and go on with the rest
-                failed.append(label)
-                print(f"FAIL {label}", flush=True)
-                traceback.print_exc()
-            else:
-                print(f"PASS {label} ({time.perf_counter() - t0:.1f} s)",
-                      flush=True)
-    seconds = time.perf_counter() - start
-    print(f"\n{total - len(failed)} of {total} tests passed in {seconds:.0f} s.")
-    for label in failed:
-        print(f"  failed: {label}")
-    return 1 if failed else 0
+    files, options = [], []
+    for arg in args:
+        if arg in MODULES:
+            files.append(str(HERE / f"{MODULES[arg]}.py"))
+        elif arg.startswith("-") or "::" in arg or arg.endswith(".py"):
+            options.append(arg)
+        else:
+            print(f"Unknown: {arg}; choose from {', '.join(MODULES)} (or "
+                  f"pass pytest's own options).")
+            return 2
+    return int(pytest.main(options + (files or [str(HERE)])))
 
 
 if __name__ == "__main__":
-    sys.exit(run(sys.argv[1:] or list(MODULES)))
+    sys.exit(main(sys.argv[1:]))

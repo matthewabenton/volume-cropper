@@ -1,0 +1,22 @@
+# Extra packages for developers: the test tools (2026-11-30). The users'
+# environment (environment.yml) stays as it is. To make a developer
+# environment, from the tool folder:
+#
+#     conda env create -n volume_cropper_dev -f env/environment.yml
+#     conda env update -n volume_cropper_dev -f env/environment-dev.yml
+#
+# Then run the tests with pytest:
+#
+#     conda activate volume_cropper_dev
+#     python -m pytest tests
+#
+# pytest finds and runs the tests; pytest-qt is its add-on for Qt windows
+# (waiting for the window, signals and dialogs; napari's own test fixtures,
+# such as make_napari_viewer, need it).
+name: volume_cropper_dev
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - pytest=9.2.0
+  - pytest-qt=4.5.0

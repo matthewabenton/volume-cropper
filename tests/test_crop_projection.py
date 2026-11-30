@@ -1,7 +1,7 @@
 """Tests for the crop preview's projection (0.18.0): crop_projection.py and
 the 2D views' layers that show it (hidden windows).
 
-Run with ``python run_all_tests.py crop_projection`` (or this file alone).
+Run with ``python -m pytest tests/test_crop_projection.py`` (or this file alone).
 They check that:
 - the projection is the crop's own: projecting a real crop of a region with
   an outline (written to disk by crop_box and read back) along each axis
@@ -15,15 +15,9 @@ They check that:
   an outline edit, and goes away without the projection or the preview.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import tempfile
-import time
-from pathlib import Path
 
 import numpy as np
 
@@ -36,12 +30,14 @@ RANGES = {"z": (10.0, 30.0), "y": (5.0, 15.0), "x": (2.0, 12.0)}
 TRIANGLE = {("y", "x"): [(5.0, 2.0), (15.0, 2.0), (15.0, 12.0)]}
 
 
-def _pump(seconds=0.3):
-    from qtpy.QtWidgets import QApplication
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.01)
+def _projection_settled(ortho) -> bool:
+    """True once the preview's projection is computed and shown for the
+    region and channels as they are now, or hidden when not wanted: its
+    pause before computing is over and no background job is running."""
+    return (ortho._crop_job is None and not ortho._crop_timer.isActive()
+            and (ortho._crop_key is None
+                 or (ortho._crop_shown == ortho._crop_key
+                     and not ortho._crop_channels_missing())))
 
 
 def test_projection_is_the_crops_own():
@@ -104,15 +100,14 @@ def test_large_region_at_a_coarser_level():
             raise AssertionError("an unknown mode was accepted")
 
 
-def test_preview_projection_in_window():
-    from volume_cropper import crop_gui
+def test_preview_projection_in_window(tool_window, qtbot):
     from volume_cropper.load_dialog import LoadChoice
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            _pump()
+            qtbot.wait(300)
             ortho = panel.ortho
             active = {name: ortho.views[name].model.layers.selection.active
                       for name in ov.VIEWS_2D}
@@ -121,7 +116,7 @@ def test_preview_projection_in_window():
             panel._refresh(select=i)
             ortho.set_projection("max", "full")
             ortho.set_preview(True)
-            _pump(1.5)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             ranges = ortho.box_ranges[i]
             expected = cp.crop_projection(
                 panel.image, ortho.region, [0, 1, 2], None, ranges,
@@ -158,23 +153,23 @@ def test_preview_projection_in_window():
             xy = ortho.views["XY"].channel_layers
             k = shown[0]
             xy[k].contrast_limits = (100, 2000)
-            _pump(0.1)
+            qtbot.wait(100)
             for name in ov.VIEWS_2D:
                 layer = ortho.views[name].crop_projection_layers[k]
                 assert tuple(layer.contrast_limits) == (100, 2000), name
             # a channel switched off: its layer goes; on again: comes back
             ortho.set_channel_visible(k, False)
-            _pump(0.6)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             assert not ortho.views["XY"].crop_projection_layers[k].visible
             ortho.set_channel_visible(k, True)
-            _pump(1.0)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             assert ortho.views["XY"].crop_projection_layers[k].visible
 
             # an outline edit: the projection follows (no triangle: the
             # whole box)
             panel.boxes[i].outlines = {}
             panel._refresh(select=i)
-            _pump(1.5)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             plain = cp.crop_projection(
                 panel.image, ortho.region, [k], None, ortho.box_ranges[i],
                 ortho.boxes[i], "max")
@@ -184,22 +179,22 @@ def test_preview_projection_in_window():
 
             # no projection, or no preview: hidden
             ortho.set_projection("none", "full")
-            _pump(0.3)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             assert not any(layer.visible for view in ortho.views.values()
                            for layer in view.crop_projection_layers.values())
             assert not panel.preview_info.isVisibleTo(panel)
             ortho.set_projection("max", "full")
-            _pump(1.0)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             assert ortho.views["XY"].crop_projection_layers[k].visible
             ortho.set_preview(False)
-            _pump(0.3)
+            qtbot.waitUntil(lambda: _projection_settled(ortho), timeout=30_000)
             assert not any(layer.visible for view in ortho.views.values()
                            for layer in view.crop_projection_layers.values())
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["crop_projection"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

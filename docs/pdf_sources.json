@@ -1,18 +1,18 @@
 {
   "README.md": {
     "pdf": "README.pdf",
-    "sha256": "b314a61052f4a87817556eb9a491a49ee2ec76a775dcfca7b00bcc186875960d"
+    "sha256": "6f541e9890af2b3fcb3dc944179dbe7f50402ef6ae0fd4c695133f4b67349c1d"
   },
   "docs/NOT_YET_TESTED.md": {
     "pdf": "docs/NOT_YET_TESTED.pdf",
-    "sha256": "e1168d3311e01d588ab0f4be861710a51f16dc69904ac9a435c0a4719021872f"
+    "sha256": "72413d822345990a012312f8766d599e31d1139d72674216db7ec07d9b0f2312"
   },
   "docs/PATCH_NOTES.md": {
     "pdf": "docs/PATCH_NOTES.pdf",
-    "sha256": "e4b8af44420b8919ce010af437c13539cc1e768a3c5b8f7d16c3e6e2b1987b1d"
+    "sha256": "d8f5300b8db346962da5b27d1794169653b5b0bdb8e3f976f024a7ca155e78cc"
   },
   "docs/USER_GUIDE.md": {
-    "pdf": "docs/USER_GUIDE_0234.pdf",
-    "sha256": "b1d6ecd6b52d731da241b5e0a849d962bb4062c15dce2f84a9fce05555586c3f"
+    "pdf": "docs/USER_GUIDE_0235.pdf",
+    "sha256": "cb82139f0aa3db48907f31a115283464531fd966ea80bb6fa949ce7dbc029873"
   }
 }

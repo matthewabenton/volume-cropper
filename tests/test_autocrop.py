@@ -1,7 +1,7 @@
 """Tests for autocrop (0.14.0, experimental): finding a bright object and
 the crop region around it, in 3D and over time.
 
-Run with ``python run_all_tests.py autocrop`` (or this file alone). The
+Run with ``python -m pytest tests/test_autocrop.py`` (or this file alone). The
 images are synthetic: a bright blob (an "embryo") in Poisson noise, with
 hot pixels, a second smaller or dimmer object, or a blob that moves and is
 missing at the first timepoint. They are made as napari layers and read
@@ -25,11 +25,7 @@ also gives them a pyramid. The tests check that:
   Undo fit removes new regions and gives back replaced polygons.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 
@@ -657,7 +653,6 @@ def test_silhouettes_on_a_scale_only_pyramid():
     of the level searched: 3 µm of 8 µm voxels was lost), and keep every
     voxel of the object."""
     import tempfile
-    from pathlib import Path
 
     from volume_cropper import core as vc
     shape = (16, 256, 256)
@@ -806,33 +801,25 @@ def test_coarser_level_and_methods():
         assert result.ranges["x"][0] <= 150 * 0.5
 
 
-def test_panel_fits_a_new_region_or_shrinks_the_selected_one():
+def test_panel_fits_a_new_region_or_shrinks_the_selected_one(tool_window, qtbot):
     """The panel's experimental group, in a hidden window: off at first;
     no region selected -> a new region "object01" around the object; a
     region selected -> shrunk to the object; Undo fit -> as before."""
-    import time
 
     from napari.layers import Image
-    from qtpy.QtWidgets import QApplication
 
     from volume_cropper import crop_gui
-
-    def pump(seconds=0.3):
-        end = time.time() + seconds
-        while time.time() < end:
-            QApplication.instance().processEvents()
-            time.sleep(0.01)
 
     shape, lo, hi = (30, 120, 100), (8, 30, 20), (22, 71, 51)
     data = _noisy(_blob(shape, lo, hi))
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(data, name="embryo",
                                         scale=(2.0, 0.5, 0.5),
                                         units=("um", "um", "um"))])
-        pump()
+        qtbot.wait(300)
         group = panel.object_group
         assert not group.isChecked()                  # off at first
         group.setChecked(True)
@@ -877,31 +864,19 @@ def test_panel_fits_a_new_region_or_shrinks_the_selected_one():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        pump()
+        qtbot.wait(300)
 
 
-def _pump(seconds=0.3):
-    import time
-
-    from qtpy.QtWidgets import QApplication
-    end = time.time() + seconds
-    while time.time() < end:
-        QApplication.instance().processEvents()
-        time.sleep(0.01)
-
-
-def test_panel_searches_the_whole_selected_region():
+def test_panel_searches_the_whole_selected_region(tool_window, qtbot):
     """The review's case (2026-11-07): of an OME-Zarr image (read piece by
     piece) only x 0-30 µm of 100 are loaded for the views, and the selected
     region covers the whole image; the fit must search the whole region
     (the object reaches beyond the loaded part), not cut the region to the
     loaded part."""
     import tempfile
-    from pathlib import Path
 
     import zarr
 
-    from volume_cropper import crop_gui
     from volume_cropper.load_dialog import LoadChoice
     shape = (20, 60, 100)
     data = _noisy(_blob(shape, (4, 15, 10), (16, 45, 80), 2000.0))
@@ -918,12 +893,12 @@ def test_panel_searches_the_whole_selected_region():
                      for a in "zyx"],
             "datasets": [{"path": "0", "coordinateTransformations": [
                 {"type": "scale", "scale": [1.0, 1.0, 1.0]}]}]}]}
-        viewer, panel = crop_gui.open_window(show=False)
+        viewer, panel = tool_window()
         try:
             panel.open_image(path, choice=LoadChoice(
                 ranges={"z": (-0.5, 19.5), "y": (-0.5, 59.5),
                         "x": (-0.5, 29.5)}))
-            _pump()
+            qtbot.wait(300)
             assert panel.ortho.extent("x")[1] < 31.0     # the loaded part
             group = panel.object_group
             group.setChecked(True)
@@ -935,10 +910,10 @@ def test_panel_searches_the_whole_selected_region():
             assert _holds(fitted, _edges(10, 80, 1.0, 0.0), 4.0), fitted
         finally:
             viewer.close()
-            _pump()
+            qtbot.wait(300)
 
 
-def test_fit_all_regions_and_the_edge_note():
+def test_fit_all_regions_and_the_edge_note(tool_window, qtbot):
     """0.16.0: Fit all regions fits each rough region to the object inside
     it, one Undo for all; a region that cuts its object says so."""
     from napari.layers import Image
@@ -950,11 +925,11 @@ def test_fit_all_regions_and_the_edge_note():
     data = _noisy(left + right)
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(data, name="two",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         group.margin_spin.setValue(0.0)
@@ -977,10 +952,10 @@ def test_fit_all_regions_and_the_edge_note():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_panel_seeds_give_one_region_per_object():
+def test_panel_seeds_give_one_region_per_object(tool_window, qtbot):
     """0.16.0, in a hidden window: Add seeds; clicks (the views' own mouse
     handler: a click adds a seed, a drag does not; a click on a seed
     removes it) on two objects, two of them on the same object; Fit to
@@ -999,11 +974,11 @@ def test_panel_seeds_give_one_region_per_object():
     data = _noisy(left + right)
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(data, name="two",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         group.margin_spin.setValue(0.0)
@@ -1071,11 +1046,11 @@ def test_panel_seeds_give_one_region_per_object():
         panel.ortho.seed_delay_ms = 150
         press(10.0, 10.0)
         assert len(group.seeds) == n                       # not yet
-        _pump(0.4)
+        qtbot.wait(400)
         assert len(group.seeds) == n + 1
         press(50.0, 60.0)
         panel.ortho._cancel_seed()                         # a double-click
-        _pump(0.4)
+        qtbot.wait(400)
         assert len(group.seeds) == n + 1
         panel.ortho.seed_delay_ms = 0
         # closing the part ends Add seeds (its button would be hidden)
@@ -1092,16 +1067,16 @@ def test_panel_seeds_give_one_region_per_object():
         assert panel.ortho.on_seed_click is None
         assert panel.open_layers([Image(data, name="again",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         assert group.seeds == [] and not len(
             panel.ortho.views["XY"].seeds.data)
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_panel_outline_replaces_polygons_and_undo_gives_them_back():
+def test_panel_outline_replaces_polygons_and_undo_gives_them_back(tool_window, qtbot):
     """0.16.0: Fit with Outline ticked gives the selected region the
     object's silhouettes in place of its drawn polygon; Undo fit gives the
     ranges and the drawn polygon back."""
@@ -1113,11 +1088,11 @@ def test_panel_outline_replaces_polygons_and_undo_gives_them_back():
     data = _noisy(_blob(shape, (4, 15, 15), (16, 45, 45), 2000.0))
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(data, name="one",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         group.outline_check.setChecked(True)
@@ -1137,21 +1112,21 @@ def test_panel_outline_replaces_polygons_and_undo_gives_them_back():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_channel_list_greyed_out_while_unticked():
+def test_channel_list_greyed_out_while_unticked(tool_window, qtbot):
     from napari.layers import Image
 
     from volume_cropper import crop_gui
     layers = [Image(_noisy(np.zeros((4, 20, 20))), name=n,
                     units=("um",) * 3) for n in ("gfp", "dapi")]
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel._open_reader(crop_gui.fi.LayerReader(layers),
                                   crop_gui.fi.FileChoice(), ask=False,
                                   keep_boxes=False)
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         assert not group.isChecked() and not group.channel_combo.isEnabled()
         group.setChecked(True)
@@ -1160,10 +1135,10 @@ def test_channel_list_greyed_out_while_unticked():
         assert not group.channel_combo.isEnabled()
     finally:
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_panel_own_threshold_outline_histogram_and_fit():
+def test_panel_own_threshold_outline_histogram_and_fit(tool_window, qtbot):
     """(0.18.0) In a hidden window: Own threshold starts at the automatic
     value, switches Dim parts too off (and greys it and the seed menu),
     outlines what lies above it in the 2D views (dotted orange) and marks
@@ -1177,11 +1152,11 @@ def test_panel_own_threshold_outline_histogram_and_fit():
     data = _core_body_tissue_data()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1      # ("What to load")
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(data, name="embryo",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         assert group.grow_check.isChecked()
@@ -1196,7 +1171,7 @@ def test_panel_own_threshold_outline_histogram_and_fit():
             (group.own_threshold(), automatic)
         # the outline: in the XY view at the cursor's slice (z ~ 20)
         group.own_spin.setValue(2000.0)
-        _pump()
+        qtbot.wait(300)
         layer = panel.ortho.views["XY"].level_lines
         assert layer.visible and len(layer.data), "no outline"
         ends = layer.data[:, 0]                   # (y, x) of each dot
@@ -1222,7 +1197,7 @@ def test_panel_own_threshold_outline_histogram_and_fit():
         assert _holds(body, (30.0, 90.0), 4.0), body
         # off: no outline, no line, Dim parts too as before
         group.own_check.setChecked(False)
-        _pump()
+        qtbot.wait(300)
         assert not layer.visible and panel.levels.marker is None
         assert group.grow_check.isChecked() and group.grow_check.isEnabled()
         assert group.seed_mode_combo.isEnabled()
@@ -1230,10 +1205,10 @@ def test_panel_own_threshold_outline_histogram_and_fit():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_panel_own_threshold_outline_follows_the_timepoint():
+def test_panel_own_threshold_outline_follows_the_timepoint(tool_window, qtbot):
     """(0.18.0) In a time-lapse, the outline is of the timepoint shown:
     another timepoint is read once one stays there 0.3 s (none drawn
     before, so that playing through time is not slowed down), then the
@@ -1247,18 +1222,18 @@ def test_panel_own_threshold_outline_follows_the_timepoint():
         signal[t, 5:15, 20:40, 10 + 15 * t:30 + 15 * t] = 2000.0
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             _noisy(signal), name="blob", axis_labels=("t", "z", "y", "x"),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         ortho, group = panel.ortho, panel.object_group
         ortho._set_cursor({"t": 0.0, "z": 10.0})
         group.setChecked(True)
         group.own_check.setChecked(True)
         group._set_own_value(1000.0)
-        _pump(0.2)
+        qtbot.wait(200)
         layer = ortho.views["XY"].level_lines
 
         def x_span():
@@ -1269,18 +1244,17 @@ def test_panel_own_threshold_outline_follows_the_timepoint():
         assert abs(x0[0] - 9.5) < 1.5 and abs(x0[1] - 29.5) < 1.5, x0
         ortho._set_cursor({"t": 2.0})
         assert not layer.visible                 # not read yet
-        _pump(0.8)
-        assert layer.visible
+        qtbot.waitUntil(lambda: layer.visible, timeout=30_000)
         x2 = x_span()
         assert abs(x2[0] - 39.5) < 1.5 and abs(x2[1] - 59.0) < 1.5, x2
         assert abs(group.own_threshold() - 1000.0) < 1.0   # kept
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_panel_fit_to_seeds_splits_touching_objects_and_gap_lines():
+def test_panel_fit_to_seeds_splits_touching_objects_and_gap_lines(tool_window, qtbot):
     """(0.18.0) In a hidden window: two seeds on touching spheres (one
     object for the threshold) give two regions, each round its sphere
     (Split on, the default); a gap line drawn (as the views report it)
@@ -1292,11 +1266,11 @@ def test_panel_fit_to_seeds_splits_touching_objects_and_gap_lines():
     signal, centres, _ = _touching_spheres()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(_noisy(signal), name="spheres",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group, ortho = panel.object_group, panel.ortho
         group.setChecked(True)
         group.grow_check.setChecked(False)
@@ -1346,7 +1320,7 @@ def test_panel_fit_to_seeds_splits_touching_objects_and_gap_lines():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 def _mesh_volume(vertices, faces) -> float:
@@ -1355,7 +1329,7 @@ def _mesh_volume(vertices, faces) -> float:
     return abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6)
 
 
-def test_outlines_in_3d_as_surfaces():
+def test_outlines_in_3d_as_surfaces(tool_window, qtbot):
     """(0.18.0, the user's wish) The shape a region's polygons make, in the
     3D view as a see-through surface in its colour: all regions' (the
     default), the selected region's, or none; the surface encloses what the
@@ -1367,11 +1341,11 @@ def test_outlines_in_3d_as_surfaces():
     signal, centres, _ = _touching_spheres()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(_noisy(signal), name="spheres",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group, ortho = panel.object_group, panel.ortho
         group.setChecked(True)
         group.grow_check.setChecked(False)
@@ -1383,15 +1357,14 @@ def test_outlines_in_3d_as_surfaces():
         assert len(panel.boxes) == 2
         assert panel.outlines_3d_combo.currentData() == "all"
         panel.show_3d_check.setChecked(True)
-        _pump(1.0)
         view = ortho.views["3D"]
-        assert len(view.surface_layers) == 2            # all, at first
+        qtbot.waitUntil(lambda: len(view.surface_layers) == 2,  # all, at first
+                        timeout=30_000)
         panel.outlines_3d_combo.setCurrentIndex(
             panel.outlines_3d_combo.findData("selected"))
         panel._on_outlines_3d()
         panel._refresh(select=0)
-        _pump()
-        assert len(view.surface_layers) == 1
+        qtbot.waitUntil(lambda: len(view.surface_layers) == 1, timeout=30_000)
         layer = view.surface_layers[0]
         assert layer.visible and abs(layer.opacity - ov.OUTLINE_3D_OPACITY) \
             < 1e-6
@@ -1415,7 +1388,7 @@ def test_outlines_in_3d_as_surfaces():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 def test_threshold_outline_has_no_holes():
@@ -1461,7 +1434,7 @@ def test_overlapping_objects_count_as_one():
     assert ap.ObjectFinder._fused_groups(None, image, results, seeds) == []
 
 
-def test_panel_recompute_split_with_new_gap_lines():
+def test_panel_recompute_split_with_new_gap_lines(tool_window, qtbot):
     """(0.18.0, the user's wish) After Fit to seeds, gap lines drawn across
     the contact and Recompute split: the parts are split again (without
     searching again), the same regions get their new ranges in place;
@@ -1472,11 +1445,11 @@ def test_panel_recompute_split_with_new_gap_lines():
     signal, centres, _ = _touching_spheres(tilt=0.0)    # contact at x = 55
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(_noisy(signal), name="spheres",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         group, ortho = panel.object_group, panel.ortho
         group.setChecked(True)
         group.grow_check.setChecked(False)
@@ -1516,7 +1489,7 @@ def test_panel_recompute_split_with_new_gap_lines():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 def test_cancel_stops_the_search():
@@ -1531,5 +1504,5 @@ def test_cancel_stops_the_search():
 
 
 if __name__ == "__main__":
-    import run_all_tests
-    raise SystemExit(run_all_tests.run(["autocrop"]))
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

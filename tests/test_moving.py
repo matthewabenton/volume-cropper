@@ -1,6 +1,6 @@
 """Tests for regions that move over time (0.17.0).
 
-Run with ``python test_moving.py`` (or through run_all_tests.py).
+Run with ``python -m pytest tests/test_moving.py`` (or this file alone).
 
 A moving region (CropBox.track) keeps one size and follows an object: each
 timepoint of the crop is read at the region's place then. The tests check,
@@ -17,15 +17,10 @@ on a synthetic time-lapse (random voxels, so any misplaced read shows):
 - every n-th timepoint, the regions file, Save as TIFF, and the refusals.
 """
 
-# The tool's package (volume_cropper/) is in the tool folder, one level up
-# from this tests folder, so that folder goes first on the import path.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import csv
 import tempfile
-from pathlib import Path
 
 import numpy as np
 import zarr
@@ -419,7 +414,7 @@ def test_moving_region_follows_a_drifting_growing_blob():
         assert fixed >= 50.0, centres["fixed"]     # drifts 13 voxels/step
 
 
-def test_panel_fit_makes_a_moving_region():
+def test_panel_fit_makes_a_moving_region(tool_window, qtbot):
     """In a hidden window, with a time-lapse: "Moving region" is ticked and
     usable, Outline too, and the warning shows only with both ticked; Fit
     adds a moving region; a region with a polygon loses it to a moving
@@ -429,17 +424,16 @@ def test_panel_fit_makes_a_moving_region():
     from napari.layers import Image
 
     from volume_cropper import crop_gui
-    from test_autocrop import _pump
     _, _, data = _drifting_blob()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             data, name="blob", axis_labels=("t", "z", "y", "x"),
             scale=(10.0, 2.0, 0.5, 0.5),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         group.margin_spin.setValue(1.0)
@@ -479,15 +473,15 @@ def test_panel_fit_makes_a_moving_region():
         panel._refresh(select=None)
         assert panel.open_layers([Image(data[0], name="one",
                                         units=("um",) * 3)])
-        _pump()
+        qtbot.wait(300)
         assert not panel.object_group.moving_check.isEnabled()
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_views_and_panel_follow_a_moving_region():
+def test_views_and_panel_follow_a_moving_region(tool_window, qtbot):
     """In a hidden window, a moving region is drawn where it is at the
     timepoint shown: its editable rectangle in XY, its ranges as cropped
     (the lines), its 3D frame and the 3D clipping, the number fields and
@@ -499,17 +493,16 @@ def test_views_and_panel_follow_a_moving_region():
 
     from volume_cropper import crop_gui
     from volume_cropper import ortho_views as ov
-    from test_autocrop import _pump
     _, _, data = _drifting_blob()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             data, name="blob", axis_labels=("t", "z", "y", "x"),
             scale=(10.0, 2.0, 0.5, 0.5),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         panel.object_group.setChecked(True)
         panel.object_group.fit()
         i = len(panel.boxes) - 1
@@ -519,14 +512,14 @@ def test_views_and_panel_follow_a_moving_region():
         assert not panel.fix_button.isHidden()
         ortho = panel.ortho
         panel.show_3d_check.setChecked(True)
-        _pump()
+        qtbot.wait(300)
         ortho.set_clip(True)
-        _pump()
+        qtbot.wait(300)
         xy = ortho.views["XY"]
         seen = {}
         for time in (0.0, 20.0, 50.0):
             ortho._set_cursor({"t": time})
-            _pump(0.1)
+            qtbot.wait(100)
             assert ortho.time_shown() == time
             asked = vc.ranges_at(box, time)
             k = xy.shape_boxes.index(i)
@@ -549,7 +542,7 @@ def test_views_and_panel_follow_a_moving_region():
 
         # a drag at 20 min (2 µm along x): only 20 min moves
         ortho._set_cursor({"t": 20.0})
-        _pump(0.1)
+        qtbot.wait(100)
         before = {t: vc.ranges_at(box, t) for t in (0.0, 20.0, 40.0)}
         moved = {"y": before[20.0]["y"],
                  "x": tuple(v + 2.0 for v in before[20.0]["x"])}
@@ -562,7 +555,7 @@ def test_views_and_panel_follow_a_moving_region():
         centre = sum(before[0.0]["x"]) / 2
         stop = panel.range_spins["x"][1]
         stop.setValue(stop.value() + 4.0)
-        _pump(0.1)
+        qtbot.wait(100)
         at0 = vc.ranges_at(box, 0.0)["x"]
         assert abs((at0[1] - at0[0]) - (width + 4.0)) < 0.01, at0
         assert abs(sum(at0) / 2 - centre) < 0.01
@@ -582,7 +575,7 @@ def test_views_and_panel_follow_a_moving_region():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 # --- outlines per timepoint (the user's choice of 2026-11-09) ------------------
@@ -715,7 +708,7 @@ def test_outlines_per_timepoint_from_find_a_bright_object():
             assert (frame == 0).mean() > 0.05, t     # corners cut
 
 
-def test_panel_outlines_per_timepoint():
+def test_panel_outlines_per_timepoint(tool_window, qtbot):
     """In a hidden window: Moving region and Outline ticked (the warning
     shows) -> a moving region with an outline at each timepoint found ("·
     moves, outlined"); Undo fit removes it. The views show the outlines of
@@ -725,19 +718,18 @@ def test_panel_outlines_per_timepoint():
     from napari.layers import Image
 
     from volume_cropper import crop_gui
-    from test_autocrop import _pump
     _, _, data = _drifting_blob()
     saved = crop_gui.FileLoadDialog.exec, crop_gui._confirm
     crop_gui.FileLoadDialog.exec = lambda self: 1
     asked = []
     crop_gui._confirm = lambda *a: asked.append(a[1]) or True
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             data, name="blob", axis_labels=("t", "z", "y", "x"),
             scale=(10.0, 2.0, 0.5, 0.5),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         group.margin_spin.setValue(1.0)
@@ -759,7 +751,7 @@ def test_panel_outlines_per_timepoint():
         ortho = panel.ortho
         for time, n in ((0.0, 3), (30.0, 0), (50.0, 3)):
             ortho._set_cursor({"t": time})
-            _pump(0.1)
+            qtbot.wait(100)
             shown = ortho.boxes[i].outlines
             assert shown == vc.timed_outlines_at(box, time), time
             assert panel.polygon_list.count() == n, time
@@ -767,7 +759,7 @@ def test_panel_outlines_per_timepoint():
 
         # reshape the XY silhouette at 0 min; delete it at 10 min
         ortho._set_cursor({"t": 0.0})
-        _pump(0.1)
+        qtbot.wait(100)
         key0, points0 = next(iter(box.timed_outlines[0.0][("y", "x")]
                                   .items()))
         before10 = vc.timed_outlines_at(box, 10.0)
@@ -776,7 +768,7 @@ def test_panel_outlines_per_timepoint():
         assert box.timed_outlines[0.0][("y", "x")][key0] == moved
         assert vc.timed_outlines_at(box, 10.0) == before10
         ortho._set_cursor({"t": 10.0})
-        _pump(0.1)
+        qtbot.wait(100)
         key10 = next(iter(box.timed_outlines[10.0][("y", "x")]))
         panel._boxes_removed([(i, key10)], ("y", "x"))
         assert ("y", "x") not in box.timed_outlines[10.0]
@@ -788,10 +780,10 @@ def test_panel_outlines_per_timepoint():
     finally:
         crop_gui.FileLoadDialog.exec, crop_gui._confirm = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
-def test_seeds_take_their_region_colour_follow_it_and_are_listed():
+def test_seeds_take_their_region_colour_follow_it_and_are_listed(tool_window, qtbot):
     """The user's requests of 2026-11-09, in a hidden window: seeds are
     white (dark edge) until Fit to seeds, then in the colour of the region
     they gave; a seed whose region moves follows it (full where the object
@@ -804,17 +796,16 @@ def test_seeds_take_their_region_colour_follow_it_and_are_listed():
 
     from volume_cropper import crop_gui
     from volume_cropper import ortho_views as ov
-    from test_autocrop import _pump
     _, _, data = _drifting_blob()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             data, name="blob", axis_labels=("t", "z", "y", "x"),
             scale=(10.0, 2.0, 0.5, 0.5),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         group, ortho = panel.object_group, panel.ortho
         group.setChecked(True)
         group.margin_spin.setValue(1.0)
@@ -847,7 +838,7 @@ def test_seeds_take_their_region_colour_follow_it_and_are_listed():
         for time, full in ((0.0, True), (20.0, True), (30.0, False),
                            (50.0, True)):
             ortho._set_cursor({"t": time})
-            _pump(0.05)
+            qtbot.wait(50)
             point, rgba = ortho.seeds_shown()[0]
             shift = vc.track_shift(box.track, time)["x"]
             assert abs(point["x"] - (on_blob["x"] + shift)) < 1e-9, time
@@ -877,7 +868,7 @@ def test_seeds_take_their_region_colour_follow_it_and_are_listed():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 def test_seed_followed_past_a_timepoint_without_the_object():
@@ -895,7 +886,7 @@ def test_seed_followed_past_a_timepoint_without_the_object():
     assert sorted(track) == [0.0, 10.0, 20.0, 40.0, 50.0]
 
 
-def test_autocropper_fit_over_one_timepoint():
+def test_autocropper_fit_over_one_timepoint(tool_window, qtbot):
     """(The 0.17.0 review) With Moving region and Outline ticked, a fit in
     a region over one timepoint made no outline, and its time range (one
     timepoint, 20-20 min) was "outside the image" at the next fit. Over
@@ -903,17 +894,16 @@ def test_autocropper_fit_over_one_timepoint():
     from napari.layers import Image
 
     from volume_cropper import crop_gui
-    from test_autocrop import _pump
     _, _, data = _drifting_blob()
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             data, name="blob", axis_labels=("t", "z", "y", "x"),
             scale=(10.0, 2.0, 0.5, 0.5),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         group = panel.object_group
         group.setChecked(True)
         group.moving_check.setChecked(True)
@@ -930,7 +920,7 @@ def test_autocropper_fit_over_one_timepoint():
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 def test_command_line_writes_the_positions_file():
@@ -954,7 +944,7 @@ def test_command_line_writes_the_positions_file():
         assert rows[0][0] == "timepoint" and len(rows) == 1 + len(times)
 
 
-def test_what_to_load_and_a_drag_at_the_edge_keep_the_regions():
+def test_what_to_load_and_a_drag_at_the_edge_keep_the_regions(tool_window, qtbot):
     """(The 0.17.0 review) "What to load…" with a region selected (fixed or
     moving) crashed while the views were rebuilt, and the regions vanished
     from the views. And a moving region dragged where it sticks out of the
@@ -966,17 +956,16 @@ def test_what_to_load_and_a_drag_at_the_edge_keep_the_regions():
     from napari.layers.base._base_constants import ActionType
 
     from volume_cropper import crop_gui
-    from test_autocrop import _pump
     _, _, data = _drifting_blob()          # x: 120 voxels of 0.5 um
     saved = crop_gui.FileLoadDialog.exec
     crop_gui.FileLoadDialog.exec = lambda self: 1
-    viewer, panel = crop_gui.open_window(show=False)
+    viewer, panel = tool_window()
     try:
         assert panel.open_layers([Image(
             data, name="blob", axis_labels=("t", "z", "y", "x"),
             scale=(10.0, 2.0, 0.5, 0.5),
             units=("minute", "um", "um", "um"))])
-        _pump()
+        qtbot.wait(300)
         box = vc.CropBox("m", {"t": (0.0, 60.0), "z": (0.0, 32.0),
                                "y": (5.0, 20.0), "x": (40.0, 55.0)},
                          track={0.0: {"x": 0.0}, 50.0: {"x": 10.0}})
@@ -985,14 +974,14 @@ def test_what_to_load_and_a_drag_at_the_edge_keep_the_regions():
         # (a fixed region selected: test_plugin's 3D test; the layers can
         # be read again only once here, as they are in no napari window)
         panel._refresh(select=1)
-        _pump()
+        qtbot.wait(300)
         panel._change_what_to_load()
-        _pump()
+        qtbot.wait(300)
         assert len(panel.ortho.boxes) == len(panel.boxes) == 2
         panel._refresh(select=1)
         ortho = panel.ortho
         ortho._set_cursor({"t": 50.0})      # x 50-65 um: past the image
-        _pump()
+        qtbot.wait(300)
         before = {t: vc.ranges_at(box, t)["x"] for t in (0.0, 20.0, 50.0)}
         xy = ortho.views["XY"]
         k = xy.shape_boxes.index(1)
@@ -1005,13 +994,13 @@ def test_what_to_load_and_a_drag_at_the_edge_keep_the_regions():
         ortho._syncing["shapes"] = False
         ortho._on_shapes(xy, SimpleNamespace(action=ActionType.CHANGED,
                                              data_indices=(k,)))
-        _pump()
+        qtbot.wait(300)
         after = {t: vc.ranges_at(box, t)["x"] for t in before}
         assert after == before, (before, after)
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
-        _pump()
+        qtbot.wait(300)
 
 
 def test_saving_regions_leaves_another_files_json_alone():
@@ -1043,9 +1032,5 @@ def test_saving_regions_leaves_another_files_json_alone():
 
 
 if __name__ == "__main__":
-    tests = [f for name, f in sorted(globals().items())
-             if name.startswith("test_") and callable(f)]
-    for test in tests:
-        test()
-        print("PASS", test.__name__)
-    print(f"all {len(tests)} tests passed")
+    import pytest
+    raise SystemExit(pytest.main([__file__]))

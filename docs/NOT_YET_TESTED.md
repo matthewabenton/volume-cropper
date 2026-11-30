@@ -1,5 +1,5 @@
 ---
-title: "Volume Cropper 0.23.4"
+title: "Volume Cropper 0.23.5"
 subtitle: "What has not been tested yet (30 November 2026)"
 lang: en
 ---
