@@ -112,7 +112,13 @@ if the words would reach the pictures. No window. Its picture is also
 `docs/images/cover.png`, at the top of the README (0.23.1; the PNG holds
 no metadata): `python dev/make_cover_image.py docs/images/cover.png`.
 
-`bard_gl_check.sh`: which OpenGL route works on a BARD desktop.
+`bard_gl_check.sh`: which OpenGL route works on a BARD desktop (facts
+about the desktop; it opens only an empty napari window).
+`bard_gl_test.sh` (0.23.3): whether napari can draw there (a synthetic
+volume and points in 2D and 3D) without the tool's fix for Qt's EGL route
+(`volume_cropper/opengl_egl.py`), with it, and with napari's own fallback;
+through vglrun too where the desktop has a graphics card:
+`bash <tool folder>/dev/bard_gl_test.sh`.
 
 **Embryo demo (2026-10-30):** a more realistic synthetic test image than
 the tails: six embryo-inspired objects (trunk and tail with somites and

@@ -25,7 +25,13 @@ if not __package__:
                    != os.path.normcase(_package_dir)]
     sys.path.insert(0, os.path.dirname(_package_dir))
 
-from volume_cropper.crop_gui import main  # noqa: E402  (after the path fix)
+from volume_cropper import opengl_egl  # noqa: E402  (after the path fix)
+
+# On Linux desktops without a graphics card (Qt drawing through EGL), let
+# PyOpenGL find Qt's context, before napari is imported (0.23.3).
+opengl_egl.set_up()
+
+from volume_cropper.crop_gui import main  # noqa: E402
 
 if __name__ == "__main__":
     main()

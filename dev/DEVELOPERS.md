@@ -13,7 +13,9 @@ mentioned were the maintainer's own test data and are not part of the tool.
 | File | What it holds |
 |---|---|
 | `volume_cropper/core.py` | the crop itself, without any window: opening an image (OME-Zarr 0.6, 0.5 or 0.4: `open_image`, `_ome_metadata`, `_compose_transforms`, `_coordinate_system`; the rest of the code reads the OME metadata through `OmeZarrImage.ome`, whatever the version; (0.21.0) zipped ones: `is_zipped`, `_open_zip_group`, `pack_zip`, `_crop_zipped`; collections: `collection_images`, `ImageChoiceNeeded`), planning a box (µm → voxels, snapping to the pyramid), writing a crop in the source's format and version (`_same_format`, `_copy_block`) and verifying it, boxes files (CSV), the command line. Its module docstring explains the method. |
-| `volume_cropper/__main__.py` | starts the window. The launchers run it as a file (`python <tool folder>/volume_cropper/__main__.py`), without changing the working folder, so relative paths and the *Open* dialog stay the user's; run as a file it puts the tool folder on `sys.path` in place of the package folder (`if not __package__`), as `core.py` does for the command line, which then runs the package's copy of itself (`volume_cropper.core.main`, not `__main__`: one copy of its classes). From the tool folder, `python -m volume_cropper` does the same (2026-11-24) |
+| `volume_cropper/__main__.py` | starts the window. The launchers run it as a file (`python <tool folder>/volume_cropper/__main__.py`), without changing the working folder, so relative paths and the *Open* dialog stay the user's; run as a file it puts the tool folder on `sys.path` in place of the package folder (`if not __package__`), as `core.py` does for the command line, which then runs the package's copy of itself (`volume_cropper.core.main`, not `__main__`: one copy of its classes). From the tool folder, `python -m volume_cropper` does the same (2026-11-24). (0.23.3) Before it imports napari, `opengl_egl.set_up()` |
+| `volume_cropper/opengl_egl.py` | (0.23.3) on Linux with Qt drawing through EGL (the launcher's egl route, BARD without a graphics card): PyOpenGL asks Qt for the current OpenGL context (`use_qt_context`), or napari draws nothing; see *OpenGL through EGL (0.23.3)* |
+| `volume_cropper/start_napari.py` | (0.23.3) napari itself for `volume_cropper.sh --napari` (was `python -m napari`): `opengl_egl.set_up()`, then napari's `main()`; run as a file, like `__main__.py` |
 | `volume_cropper/crop_gui.py` | the panel on the right and the main window: boxes, view settings, running crops in a background thread |
 | `volume_cropper/load_dialog.py` | the *What to load* dialogs: `LoadDialog` for OME-Zarr images, `FileLoadDialog` for files read into memory (0.12.0) |
 | `volume_cropper/file_images.py` | (0.12.0) image files other than OME-Zarr: readers (`TiffReader`, `TiffSequenceReader`; since 0.15.0 `LifReader`, `CziReader`, `Nd2Reader`, `OirReader`; napari layers: `LayerReader`; one per format, each giving `scenes` and `read(scene, key)`), `load()` (the chosen part into zarr arrays in a `MemoryStore`, plus the pyramid; returns an `OmeZarrImage` with `source` set), the memory estimate |
@@ -60,7 +62,8 @@ Macs get 6.8.3. On 2026-10-28 the recipe was checked with `conda env
 create --dry-run` for Windows, Linux (glibc 2.28) and Macs (Intel; Apple
 Silicon with macOS 11 and 14), with `CONDA_SUBDIR` and
 `CONDA_OVERRIDE_GLIBC`/`CONDA_OVERRIDE_OSX` set to stand in for those
-systems. It has not yet been installed on a real Mac or on BARD. The crop code and the
+systems. Since then it has been installed and used on a real Mac and on
+BARD (reported by the maintainer, 2026-11-27). The crop code and the
 notebook need only zarr, numpy and scikit-image (plus matplotlib and tqdm
 for the notebook); they have also been run under Python 3.12.
 
@@ -1110,6 +1113,52 @@ user's login). Rules to keep:
   of the tool's crops (needs write access to the output folder); links
   inside OME-Zarr folders (followed, on Linux and Mac). Each crop
   records its source's full path (provenance; the user's choice).
+
+## OpenGL through EGL (0.23.3)
+
+On a BARD desktop without a graphics card the X server has no GLX, so
+`volume_cropper.sh` lets Qt draw through EGL (`QT_XCB_GL_INTEGRATION=xcb_egl`,
+its egl route; with a graphics card it uses `vglrun`, GLX through
+VirtualGL). Up to 0.23.2 the window then crashed at its first drawing:
+"Attempt to retrieve context when no valid context" (PyOpenGL), found by
+the maintainer on 2026-11-27. The cause:
+
+- napari 0.9.2's `_vispy/visuals/markers.py` calls `vispy.use(gl="gl+")`
+  for instanced points, which switches all of vispy's drawing to PyOpenGL
+  (`vispy/gloo/gl/glplus`). If that raises, napari logs a warning and
+  draws points with GL points, and vispy stays on its own ctypes calls
+  (`gl2`). vispy needs PyOpenGL for 3D textures anyway (`glir.py`,
+  `glTexImage3D`), and napari's `_vispy/canvas.py` imports `OpenGL.error`.
+- Before some calls (`glVertexAttribPointer`), PyOpenGL keeps data per
+  context (`OpenGL.contextdata`), and asks the platform for the current
+  context. On Linux (X11) its platform is GLX, whose
+  `glXGetCurrentContext` knows nothing of EGL contexts: 0, so it raises.
+- `PYOPENGL_PLATFORM=egl` (PyOpenGL's own switch) crashed Qt on BARD:
+  PyOpenGL then loads the system's `libEGL` (and `libOpenGL`) before Qt,
+  Qt's EGL found no configuration ("Cannot find EGLConfig") and crashed.
+- The check of 2026-10-23 (`dev/bard_gl_check.sh`) opened an empty
+  viewer, which draws nothing that needs a context: it passed.
+
+The fix (`volume_cropper/opengl_egl.py`): PyOpenGL only needs a number
+that names the current context, so `use_qt_context` replaces its two
+lookups, `GetCurrentContext` and `CurrentContextIsValid`, in
+`OpenGL.platform` and on `OpenGL.platform.PLATFORM` (where it caches them;
+`extensions.py` uses those), by one that asks Qt
+(`QOpenGLContext.currentContext()`, its address through `sip`). Only
+where `needed()`: Linux with `QT_XCB_GL_INTEGRATION=xcb_egl`. `__main__.py`
+and `start_napari.py` call `set_up()` before importing napari (so even
+`OpenGL.error`'s checker, made when `OpenGL.GL` is imported, gets the new
+lookup). Anything else that starts the window on such a desktop must call
+it first too. A failure to apply it is printed, not raised.
+
+Checked on BARD on 2026-11-27 with `dev/bard_gl_test.sh` (a synthetic
+volume and two points in 2D and 3D, pictures of the canvas): without a
+fix, the crash; with this fix, and with napari's fallback (vispy refusing
+"gl+"), the volume and the points drawn, the same pictures. The fallback is
+the alternative if a newer PyOpenGL ever breaks this fix
+(`tests/test_opengl_egl.py` then fails): it changes how napari draws
+points. With a graphics card (`vglrun`) the window worked without a fix
+(the maintainer, 2026-11-27).
 
 ## napari internals used
 

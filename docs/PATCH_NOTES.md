@@ -1,11 +1,21 @@
 ---
-title: "Volume Cropper 0.23.2"
-subtitle: "Patch notes: what is new since 0.8.1 (beta, 27 November 2026)"
+title: "Volume Cropper 0.23.3"
+subtitle: "Patch notes: what is new since 0.8.1 (beta, 30 November 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.23.3 (30 November 2026): drawing on BARD without a graphics card
+
+- **BARD:** on a remote desktop without a graphics card, the window
+  crashed as soon as it drew anything ("no valid context"). It now
+  draws there as everywhere else. Desktops with a graphics card were
+  not affected. `volume_cropper.sh --napari` (napari itself, with the
+  plugin) has the same fix.
+- Nothing else changes: no new environment is needed, and the plugin
+  keeps working without installing it again.
 
 # 0.23.2 (27 November 2026): the last review fixes
 

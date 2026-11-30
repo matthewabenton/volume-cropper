@@ -6,6 +6,9 @@
 #                              conda: CONDA_ROOT, default ~/miniforge3)
 #
 # Each napari test opens a napari window for about 3 seconds, then closes it.
+# The window is EMPTY, so a pass does not show that napari can draw: on
+# BARD the egl route passed here, yet the window could not draw until
+# 0.23.3. To check drawing, run dev/bard_gl_test.sh.
 
 ulimit -c 0                  # no core-dump files if a test crashes
 export LC_ALL=C.UTF-8        # a locale that always exists

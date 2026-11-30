@@ -37,6 +37,7 @@ MODULES = {
     "docs": "test_docs",               # README.pdf etc. in step (0.22.0)
     "public": "test_public_files",     # no drive folders or addresses (0.23.0)
     "text": "test_qt_text",            # names from files as plain text (0.23.0)
+    "opengl": "test_opengl_egl",       # OpenGL through EGL, BARD (0.23.3)
 }
 
 

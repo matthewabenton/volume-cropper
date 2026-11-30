@@ -1,6 +1,6 @@
 ---
-title: "Volume Cropper 0.23.2"
-subtitle: "What has not been tested yet (27 November 2026)"
+title: "Volume Cropper 0.23.3"
+subtitle: "What has not been tested yet (30 November 2026)"
 lang: en
 ---
 
@@ -20,6 +20,10 @@ went, also when it worked.
   0.21.0's command (`volume_cropper/core.py`) and the moved notebook
   have been run on Windows only.
 - **Several people** using the shared copy at the same time.
+- **`volume_cropper.sh --napari`** (napari itself with the plugin):
+  since 0.23.3 it starts napari through `start_napari.py`, with the
+  fix for desktops without a graphics card; run on Windows only (the
+  file starts napari), not yet on Linux, BARD or a Mac.
 
 # File formats
 
@@ -125,9 +129,16 @@ went, also when it worked.
 # What has been tested
 
 Tested by people (reported by the maintainer, 27 November 2026): the
-tool on a real Mac and on BARD (EMBL's remote desktop), and on Windows
-by two people; zipped OME-Zarr (`.zip`); Fiji opening the TIFF crops;
-the Autocropper, including splitting touching objects between seeds.
+tool on a real Mac and on BARD (EMBL's remote desktop) with a graphics
+card, and on Windows by two people; zipped OME-Zarr (`.zip`); Fiji
+opening the TIFF crops; the Autocropper, including splitting touching
+objects between seeds.
+
+BARD without a graphics card: up to 0.23.2 the window crashed as soon
+as it drew (found by the maintainer on 27 November 2026). With 0.23.3's
+fix, napari drew a synthetic volume and points there in 2D and 3D
+(`dev/bard_gl_test.sh`, run by the maintainer), and the window,
+started on the demo image, ran without any error (30 November 2026).
 
 Used on real data: OME-Zarr 0.5 lightsheet images of fixed samples (opening,
 crop regions, outlines, crops checked voxel by voxel at several levels), an

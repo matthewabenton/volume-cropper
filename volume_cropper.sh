@@ -115,11 +115,12 @@ if [ "$action" = uninstall ]; then
     exit 0
 fi
 
-# What to start: the tool's window, or napari itself (--napari). The window
-# is the package's __main__.py, run as a file: it finds the package itself,
-# so the working folder stays the user's (relative paths work).
+# What to start: the tool's window, or napari itself (--napari). Both are
+# files of the package, run as files: they find the package themselves, so
+# the working folder stays the user's (relative paths work). Both let
+# PyOpenGL find Qt's context first on the egl route below (0.23.3).
 if [ "$action" = napari ]; then
-    run=(-m napari)
+    run=("$here/volume_cropper/start_napari.py")
 else
     run=("$here/volume_cropper/__main__.py")
 fi
@@ -133,10 +134,13 @@ fi
 # Some remote desktops set a locale that does not exist; C.UTF-8 always does.
 export LC_ALL=C.UTF-8
 
-# OpenGL on BARD (tested 2026-10-23 with dev/bard_gl_check.sh): Qt's
-# default route (GLX) crashes with "Could not initialize GLX". Two routes work:
+# OpenGL on BARD (tested 2026-10-23 with dev/bard_gl_check.sh, drawing on
+# 2026-11-27 with dev/bard_gl_test.sh): Qt's default route (GLX) crashes
+# with "Could not initialize GLX". Two routes work:
 #   vgl: VirtualGL (vglrun) draws with the desktop's GPU - fastest.
-#   egl: Qt uses EGL instead of GLX and draws on the CPU - works anywhere.
+#   egl: Qt uses EGL instead of GLX and draws on the CPU - works anywhere,
+#        with volume_cropper/opengl_egl.py (0.23.3; before, nothing was
+#        drawn: napari's PyOpenGL looked for the context through GLX).
 # The choice is automatic; force one with VOLUME_CROPPER_GL=vgl or VOLUME_CROPPER_GL=egl.
 mode="${VOLUME_CROPPER_GL:-auto}"
 if [ "$mode" = auto ]; then

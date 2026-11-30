@@ -3,6 +3,37 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.23.3 (2026-11-30, beta)
+
+Drawing on BARD desktops without a graphics card: there the window
+crashed at its first drawing with "Attempt to retrieve context when no
+valid context" (found by the maintainer on 2026-11-27).
+
+- **Cause:** without a graphics card the launcher lets Qt draw through
+  EGL (BARD's desktops have no GLX). napari 0.9.2 draws through
+  PyOpenGL, which asked GLX for the current OpenGL context and found
+  none. The check of 2026-10-23 (`dev/bard_gl_check.sh`) had opened
+  an empty napari window only, which draws nothing that needs one.
+- **Fix** (`volume_cropper/opengl_egl.py`): PyOpenGL asks Qt for the
+  current context, only on Linux when Qt draws through EGL. The window
+  (`__main__.py`) and `volume_cropper.sh --napari` (new:
+  `volume_cropper/start_napari.py`, was `python -m napari`) apply it
+  before napari is loaded. Nothing changes on Windows, on a Mac, or on
+  desktops with a graphics card (`vglrun`), where the window already
+  worked (tested by the maintainer on 2026-11-27).
+- **Checked on BARD** with `dev/bard_gl_test.sh` (new: a synthetic
+  volume and points, pictures of the canvas in 2D and 3D): without the
+  fix the crash; with it, and with napari's own fallback (points drawn
+  the simpler way, the alternative), the volume and the points drawn
+  (the maintainer, 2026-11-27, and with this version's own fix on
+  2026-11-30). On 2026-11-30 the window, started by the launcher on the
+  demo image there, ran without any error and closed normally.
+- Tests: `tests/test_opengl_egl.py` (4): the fix only where it is
+  needed; with it, PyOpenGL finds exactly Qt's context, by every name
+  it looks it up by (and none while none is current); the start files
+  apply it before napari is imported; napari starts through its file.
+- NOT_YET_TESTED: BARD with and without a graphics card.
+
 ## 0.23.2 (2026-11-27, beta)
 
 The remaining findings of the pre-publication review (the user's "go
