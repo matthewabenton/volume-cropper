@@ -957,15 +957,18 @@ def test_tiff_folder_reads_each_file_by_itself():
                          description=ome.format(own="p02.tif",
                                                 other=str(secret)))
         tifffile.imwrite(folder / "p03.tif", np.zeros((2, 2), np.uint16))
+        image = None
         with _watching() as opened:
             reader = fi.open_file(folder)
             try:
-                fi.load(reader, fi.FileChoice())
-            except Exception:     # a file that does not fit may be refused
-                pass
+                image = fi.load(reader, fi.FileChoice())
+            except ValueError:    # a file that does not fit may be refused
+                pass              # (any other error fails the test: 0.23.6)
             finally:
                 reader.close()
         assert not [p for p in opened if "outside" in p], opened
+        if image is not None:     # the outside file's 7s are not in it
+            assert not np.any(np.asarray(image.levels[0].array[:]) == 7)
 
 
 def test_links_to_files_outside_a_tiff_folder_are_refused():
@@ -996,6 +999,30 @@ def test_links_to_files_outside_a_tiff_folder_are_refused():
             assert "outside the folder" in str(err) and "p02.tif" in str(err)
         else:
             raise AssertionError("a folder with a link outside was opened")
+
+
+def test_ome_tiff_set_files_that_are_links_outside_are_refused():
+    """(0.23.6, the review of 0.23.5) The files an OME-TIFF's metadata
+    name were checked by name only: a name in the folder that is a link
+    leading outside it is refused too, as for a folder of TIFFs. With a
+    stand-in for resolving links (real links need Developer Mode or
+    administrator rights on Windows)."""
+    folder = Path("set")
+    fake = {str(folder): "/data/set",
+            str(folder / "a.ome.tif"): "/data/set/a.ome.tif",
+            str(folder / "sub" / "c.ome.tif"): "/data/set/sub/c.ome.tif",
+            str(folder / "b.ome.tif"): "/data/elsewhere/b.ome.tif"}
+    first = folder / "a.ome.tif"
+    fi._refuse_files_elsewhere(first, ["a.ome.tif", "sub/c.ome.tif"],
+                               resolve=lambda p: fake[str(Path(p))])
+    try:
+        fi._refuse_files_elsewhere(first, ["a.ome.tif", "b.ome.tif"],
+                                   resolve=lambda p: fake[str(Path(p))])
+    except ValueError as err:
+        assert "links leading outside" in str(err), err
+        assert "b.ome.tif" in str(err)
+    else:
+        raise AssertionError("a link leading outside was not refused")
 
 
 if __name__ == "__main__":

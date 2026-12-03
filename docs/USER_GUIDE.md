@@ -1,9 +1,9 @@
 ---
 title: "Volume Cropper"
-subtitle: "User guide, version 0.23.5 (beta)"
+subtitle: "User guide, version 0.23.6 (beta)"
 author: "Designed and tested by Matthew Benton (EMBL). The code and this guide
   were written entirely by Claude Opus 5.5 (Anthropic), effort level “xhigh”,
-  in Claude Code for Visual Studio Code, 21 October to 30 November 2026."
+  in Claude Code for Visual Studio Code, 21 October to 3 December 2026."
 lang: en
 ---
 
@@ -177,7 +177,10 @@ it with `VOLUME_CROPPER_GL=egl bash <tool folder>/volume_cropper.sh` (or
 **Plan B, by hand:** in Miniforge Prompt (Windows) or Terminal (Mac/Linux)
 type `conda activate volume_cropper`, then `cd ` (with a space), drag the
 tool folder into the window and press Enter; then type
-`python -m volume_cropper` and press Enter.
+`python -m volume_cropper` and press Enter. On a Mac or Linux, if
+`conda activate` gives an error (conda was installed without `conda init`),
+first type `source ~/miniforge3/etc/profile.d/conda.sh` (with the folder of
+your conda, if it is elsewhere), as when you created the environment.
 
 **Updates:** download the new version as above and use its folder instead
 of the old one (with git: `git pull` in the tool folder). The window's
@@ -276,12 +279,15 @@ in Miniforge Prompt (Windows) or a terminal (Mac and Linux), type
 `conda activate volume_cropper`, then
 `python <tool folder>/dev/make_demo_embryos.py <demo folder>` and
 `python <tool folder>/dev/make_demo_embryo_timelapse.py <demo folder> --step 16`
-(a few minutes together; `<demo folder>` is a new folder of your own). A
-group's shared copy may keep them in a folder next to the tool folder.
+(a few minutes together; `<demo folder>` is a new folder of your own). On
+a Mac or Linux, if `conda activate` gives an error, see *Plan B* in the
+installation chapter. A group's shared copy may keep them in a folder next
+to the tool folder.
 
-1. **Open…** (top right) and choose the `.zarr` folder. In the *What to
-   load* dialog, press **Load** (for the demo everything is small; for
-   large images see the next chapter).
+1. **Open…** (top right) is a menu: choose *OME-Zarr image (.zarr
+   folder)…* and pick the `.zarr` folder. In the *What to load* dialog,
+   press **Load** (for the demo everything is small; for large images see
+   the next chapter).
 2. Press **New region** (under *Crop regions*). Hover over the XY view
    (top left), press **R** and drag a rectangle around one of the
    objects. A region

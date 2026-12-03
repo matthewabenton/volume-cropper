@@ -87,7 +87,7 @@ from scipy.ndimage import (binary_dilation, binary_fill_holes,
 from skimage.draw import polygon2mask
 from skimage.measure import find_contours, points_in_poly
 
-__version__ = "0.23.5"
+__version__ = "0.23.6"
 
 # Tolerance for floating-point noise when converting physical units to voxel
 # indices (for example, 2.032 / 0.254 = 8.000000000000002).
@@ -566,7 +566,10 @@ def _check_zip_sizes(path: Path, image: OmeZarrImage) -> None:
     for level in image.levels:
         array = level.array
         block = array.shards or array.chunks
-        size = int(np.prod(block)) * np.dtype(array.dtype).itemsize
+        # Python integers: sizes from the zip's own metadata cannot
+        # overflow (np.prod is 64-bit; 0.23.6, the review of 0.23.5)
+        size = math.prod(int(n) for n in block) * np.dtype(
+            array.dtype).itemsize
         limits.append((array.path.rstrip("/") + "/", 2 * size + 2**20))
     with zipfile.ZipFile(path) as zf:
         for info in zf.infolist():

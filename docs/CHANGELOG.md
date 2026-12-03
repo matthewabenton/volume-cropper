@@ -3,6 +3,56 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.23.6 (2026-12-03, beta)
+
+Fixes from a code review of 0.23.5, each checked against the code
+first (the user chose which to fix; the others wait for a later
+version).
+
+- **Fix (CZI):** czifile 2026.10.14 leaves out every axis of length 1,
+  from `dims` and from the array (also one asked for as a range of one
+  plane or one row), so `CziReader._read`'s transpose failed with
+  "axes don't match array" for a single z plane, and for the last read
+  of a stack of 17, 33 ... planes (`file_images.load` reads 16 at a
+  time). The axes asked for but not given back are put back before the
+  transpose. Checked on a real three-channel confocal z-stack: single
+  planes equal the whole stack's, the whole stack equals czifile's own
+  read. LIF, ND2 and OIR keep such axes. The test stand-in now squeezes
+  like czifile (the new test fails on the old code).
+- **Fix (window):** while a crop runs, *Open…* and *What to load* are
+  disabled, and `open_image`, `open_layers` and `_change_what_to_load`
+  refuse with a message: opening closed the old image (`old.close()`),
+  so a zipped image's file could close under the crop. Region edits
+  stay allowed (the crop works on a deep copy of the regions).
+- *Crop selected*, *Crop all* and *Save as TIFF…* say why nothing
+  happens (no image, no region, none selected) instead of returning
+  silently.
+- Window texts: "crop region" instead of "box" (four strings, and
+  "Rectangle (R): a plain rectangular region"); the two check-failed
+  dialogs point to the GitHub issues (`ISSUES_URL`).
+- **OME-TIFF sets:** files named in an OME-TIFF's metadata are refused
+  when they are links leading outside its folder (`_links_outside`,
+  as TIFF folders since 0.23.2); before, they were checked by name only.
+- **Zip limit:** `_check_zip_sizes` multiplies block sizes as Python
+  integers (`math.prod`), not with `np.prod` (int64 could overflow).
+- **Tests:** the broken-file tests accept only `ValueError` or
+  `OSError` (nd2 raises `OSError`), not any exception; the TIFF-folder
+  link test also checks that no value of the outside file was read. New
+  tests: CZI axes of length 1, OME-TIFF links, the crop buttons'
+  messages, no other image while a crop runs. 300 tests.
+- **Python:** `requires-python = ">=3.12,<3.15"` (was ">=3.11"): every
+  package pin solves for 3.12, 3.13 and 3.14 on conda-forge; 3.11 is
+  impossible (oirfile has no 3.11 build at any version, after unpinning
+  twelve others), 3.15 not yet (liffile, numcodecs, PyQt6). The full
+  suite passed under 3.12.16, 3.13.18 and 3.14.8 with the same pinned
+  packages (2026-12-02), and the window was tried under 3.12 and 3.13.
+  README badge "3.12 to 3.14".
+- **Documents:** README, guide: `conda activate` on a Mac or Linux
+  without `conda init` (source `conda.sh` first); *Open…* is a menu.
+  The notebook: *Save regions…* (it said *Save boxes…*), no group
+  set-up or measured speeds. `dev/crop_running_0_23_6_gui_test.py`: the
+  visible check of the window while a crop runs (9/9).
+
 ## 0.23.5 (2026-11-30, beta)
 
 - **Fix (memory):** a window that had cropped or saved a TIFF stayed in

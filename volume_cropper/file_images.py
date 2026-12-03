@@ -1334,7 +1334,18 @@ class CziReader(_MicroscopeReader):
         if sample is not None and "S" in got:      # one colour sample
             data = np.take(data, sample, axis=got.index("S"))
             got.remove("S")
-        order = [got.index(code) for code in kept if code in got]
+        # czifile leaves out every axis of length 1, from its dims and from
+        # the array, also one asked for as a range of one plane (or one
+        # row). So an axis asked for but not given back had length 1: put
+        # it back (at the end; the transpose below moves it into place).
+        # (0.23.6, the review of 0.23.5, reproduced on a real CZI: one z
+        # plane chosen, or the last read of a stack of 17, 33 ... planes,
+        # failed with "axes don't match array".)
+        for code in kept:
+            if code not in got:
+                data = data[..., np.newaxis]
+                got.append(code)
+        order = [got.index(code) for code in kept]
         if order != list(range(len(order))):
             data = np.transpose(data, order)
         return data
@@ -1951,11 +1962,15 @@ def _outside_folder(name: str) -> bool:
             or ".." in text.split("/"))
 
 
-def _refuse_files_elsewhere(path: Path, names) -> None:
+def _refuse_files_elsewhere(path: Path, names,
+                            resolve=os.path.realpath) -> None:
     """Refuse an OME-TIFF set whose metadata name files outside its folder
     (the 0.17.0 review: a crafted file could make the tool read other
     files, or make Windows connect to a network share and send it the
-    user's login). Checked before any of those files is touched."""
+    user's login). Checked before any of those files is touched.
+    (0.23.6, the review of 0.23.5) Also a name inside the folder that is a
+    link leading outside it, as for a folder of TIFFs (_links_outside;
+    `resolve`: for the tests)."""
     outside = [n for n in names if _outside_folder(n)]
     if outside:
         raise ValueError(
@@ -1963,6 +1978,14 @@ def _refuse_files_elsewhere(path: Path, names) -> None:
             + ", ".join(outside[:3]) + (" …" if len(outside) > 3 else "")
             + ". Volume Cropper only opens the files of an OME-TIFF set "
             "that lie in its folder (or in folders below it).")
+    linked = _links_outside(path.parent, [path.parent / n for n in names],
+                            resolve=resolve)
+    if linked:
+        raise ValueError(
+            f"{path.name} names files that are links leading outside its "
+            "folder: " + ", ".join(linked[:3])
+            + (" …" if len(linked) > 3 else "") + ". Volume Cropper reads "
+            "only the folder's own files: a link could point anywhere.")
 
 
 def _ome_file_entries(xml: str, own_name: str) -> tuple[list, list]:

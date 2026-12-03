@@ -1,11 +1,37 @@
 ---
-title: "Volume Cropper 0.23.5"
-subtitle: "Patch notes: what is new since 0.8.1 (beta, 30 November 2026)"
+title: "Volume Cropper 0.23.6"
+subtitle: "Patch notes: what is new since 0.8.1 (beta, 3 December 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.23.6 (3 December 2026): fixes from a code review
+
+- **Zeiss CZI:** choosing a single z plane in *What to load* stopped
+  with an error ("axes don't match array"), and so did reading the end
+  of a z-stack of 17, 33, 49 ... planes. Fixed, and checked on a real
+  confocal z-stack with three channels.
+- **While a crop is being written,** *Open…* and *What to load* are
+  greyed out: opening another image could close the file the crop was
+  still reading (for example a zipped OME-Zarr). The crop regions can
+  still be changed; the crop uses them as they were when it started.
+- **The crop buttons** (*Crop selected*, *Crop all*, *Save as TIFF…*)
+  now say why nothing happens: no image open, no crop region yet, or
+  none selected.
+- **Wording:** "crop region" everywhere in the window. If a crop's
+  check against the image ever fails, the message asks you to report
+  it on the tool's GitHub page.
+- **Safety:** an OME-TIFF whose information names linked files that
+  lead outside its folder is refused (folders of TIFFs already were);
+  the size check for zipped OME-Zarr images works for any size.
+- **Python:** Volume Cropper now says it needs Python 3.12, 3.13 or
+  3.14 (it said "3.11 or newer", which its packages do not allow). The
+  environment still installs 3.14: no new environment is needed.
+- **README and guide:** on a Mac or Linux computer where conda is not
+  set up in the terminal, one extra command comes first; *Open…* is a
+  menu. The notebook's texts no longer describe one group's set-up.
 
 # 0.23.5 (30 November 2026): memory freed when a window closes
 

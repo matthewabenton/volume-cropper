@@ -1,7 +1,7 @@
 # Volume Cropper
 
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/matthewabenton/volume-cropper/blob/main/LICENSE)
-[![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)](https://github.com/matthewabenton/volume-cropper/blob/main/env/environment.yml)
+[![Python 3.12 to 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](https://github.com/matthewabenton/volume-cropper/blob/main/env/environment.yml)
 [![napari 0.9.2](https://img.shields.io/badge/napari-0.9.2-blue.svg)](https://napari.org)
 [![Platforms: Windows, macOS, Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#system-requirements)
 [![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)](https://github.com/matthewabenton/volume-cropper/blob/main/docs/NOT_YET_TESTED.pdf)
@@ -22,7 +22,7 @@ It is made for researchers without programming experience: everything is
 done in the window. A Jupyter notebook and a command line are there for
 very large or repeated crops.
 
-**Status:** beta, version 0.23.5. What is new:
+**Status:** beta, version 0.23.6. What is new:
 [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf). What has and has not been tested
 yet: [NOT_YET_TESTED.pdf](docs/NOT_YET_TESTED.pdf).
 
@@ -79,6 +79,8 @@ understand the code base myself. Feedback is very welcome: please open an
 - **Graphics:** a graphics card helps the 3D view but is not required.
 - **conda:** [Miniforge](https://github.com/conda-forge/miniforge)
   (recommended), Miniconda or Anaconda.
+- **Python:** 3.12, 3.13 or 3.14 (the environment installs 3.14). Not yet
+  3.15: some of the packages Volume Cropper needs have no 3.15 version yet.
 
 ## Installation
 
@@ -91,7 +93,7 @@ once.
 
 If you have never used conda or a terminal before, follow the four steps
 below exactly. The user guide,
-[USER_GUIDE_0235.pdf](docs/USER_GUIDE_0235.pdf), has the same steps with
+[USER_GUIDE_0236.pdf](docs/USER_GUIDE_0236.pdf), has the same steps with
 more detail.
 
 ### Step 1: install conda (once)
@@ -211,10 +213,13 @@ shared copy.
 
    where `<demo folder>` is a new folder of your own. This writes
    `embryo_tissue_demo.zarr`: six synthetic embryo-like objects in tissue,
-   with three channels.
-2. **Open it:** start Volume Cropper, press **Open…** (top right) and
-   choose the folder `embryo_tissue_demo.zarr`. In the *What to load*
-   dialog, press **Load**.
+   with three channels. On a Mac or Linux, if `conda activate` gives an
+   error (conda was installed without `conda init`), first type
+   `source ~/miniforge3/etc/profile.d/conda.sh` (with the folder of your
+   conda, if it is elsewhere).
+2. **Open it:** start Volume Cropper, press **Open…** (top right), choose
+   *OME-Zarr image (.zarr folder)…* and pick the folder
+   `embryo_tissue_demo.zarr`. In the *What to load* dialog, press **Load**.
 3. **Draw a crop region:** press **New region** (under *Crop regions*),
    hover over the XY view (top left), press **R** and drag a rectangle
    around one of the objects. The region `crop01` appears in all views.
@@ -266,7 +271,7 @@ crop image layers that napari opened with another plugin's reader.
 
 ## Documentation
 
-- [USER_GUIDE_0235.pdf](docs/USER_GUIDE_0235.pdf): the user guide, from
+- [USER_GUIDE_0236.pdf](docs/USER_GUIDE_0236.pdf): the user guide, from
   installing to every part of the window, time-lapses, the Autocropper,
   large crops and what to do when something goes wrong.
 - [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf): what is new in each version,
@@ -304,7 +309,7 @@ window helps most.
 If Volume Cropper helps your research, please cite it with the version you
 used (each crop records the version that made it, in its provenance):
 
-> Benton, M. (2026). Volume Cropper (version 0.23.5) [Computer software].
+> Benton, M. (2026). Volume Cropper (version 0.23.6) [Computer software].
 > EMBL. <https://github.com/matthewabenton/volume-cropper>
 
 ## Authors and acknowledgements

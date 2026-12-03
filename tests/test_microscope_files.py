@@ -29,6 +29,7 @@ import os
 import tempfile
 
 import numpy as np
+import pytest
 
 from volume_cropper import file_images as fi
 
@@ -125,7 +126,10 @@ def test_colours_and_compression_names():
 
 class _FakeCziImage:
     """Just enough of czifile's CziImage for CziReader._read: a TCYXS
-    scene stored at file coordinates T 10.., C 0.., Y 100.., X 200.."""
+    scene stored at file coordinates T 10.., C 0.., Y 100.., X 200..
+    Like czifile (with its default squeeze), a part leaves out every axis
+    of length 1, from its dims and its array, also one asked for as a
+    range (checked on a real CZI with czifile 2026.10.14, 2026-12-02)."""
 
     def __init__(self, data, dims=("T", "C", "Y", "X", "S"),
                  start=(10, 0, 100, 200, 0), selection=None, roi=None):
@@ -161,8 +165,12 @@ class _FakeCziImage:
             else:
                 index.append(slice(None))
                 out_dims.append(code)
+        data = part[tuple(index)]
+        single = [i for i, n in enumerate(data.shape) if n == 1]
         result = _FakeCziImage.__new__(_FakeCziImage)
-        result.data, result.dims = part[tuple(index)], tuple(out_dims)
+        result.data = data.squeeze(axis=tuple(single))
+        result.dims = tuple(d for i, d in enumerate(out_dims)
+                            if i not in single)
         return result
 
     def asarray(self):
@@ -181,6 +189,37 @@ def test_czi_part_read_as_czifile_wants():
     # all samples (an RGB axis chosen as channels is read whole)
     key = (0, 0, slice(0, 30), slice(0, 40), slice(None))
     np.testing.assert_array_equal(reader.read(0, key), data[0, 0])
+
+
+def test_czi_parts_with_axes_of_length_one():
+    """(0.23.6, the review of 0.23.5, reproduced on a real CZI) czifile
+    leaves out axes of length 1, also one asked for as a range, and the
+    reader then failed with "axes don't match array": when one z plane
+    was chosen in "What to load", and at the last read of a whole stack of
+    17, 33 ... planes (load() reads 16 planes at a time)."""
+    data =np.random.default_rng(1).integers(
+        0, 4000, (2, 17, 24, 20), dtype=np.uint16)          # C Z Y X
+    image = _FakeCziImage(data, dims=("C", "Z", "Y", "X"),
+                          start=(0, 0, 100, 200))
+    image.dtype, image.name, image.channels = data.dtype, "stack", None
+    image.coord_scales = {"Z": 3e-6, "Y": 5e-7, "X": 5e-7}
+    image.coord_units = {"Z": "m", "Y": "m", "X": "m"}
+    reader = fi.CziReader.__new__(fi.CziReader)
+    reader.path = Path("stack.czi")
+    reader._images = [image]
+    reader.scenes = [reader._scene(image, 0, None)]
+    reader.format_name, reader.reader_name = "Zeiss CZI", "czifile (stand-in)"
+    # the reader on its own: one plane of both channels; one row of one
+    key = (slice(0, 2), slice(5, 6), slice(0, 24), slice(0, 20))
+    np.testing.assert_array_equal(reader.read(0, key), data[:, 5:6])
+    key = (1, slice(0, 4), slice(3, 4), slice(2, 9))
+    np.testing.assert_array_equal(reader.read(0, key), data[1, 0:4, 3:4, 2:9])
+    # through load(): the whole stack (its last read is 1 plane), one plane
+    loaded = fi.load(reader, fi.FileChoice())
+    np.testing.assert_array_equal(np.asarray(loaded.levels[0].array[:]), data)
+    loaded = fi.load(reader, fi.FileChoice(ranges={"z": (5, 6)}))
+    np.testing.assert_array_equal(np.asarray(loaded.levels[0].array[:]),
+                                  data[:, 5:6])
 
 
 def test_nd2_position_read_from_its_place():
@@ -210,16 +249,16 @@ def test_which_reader_opens_what():
     assert fi.MICROSCOPE_READERS[".czi"] is fi.CziReader
     assert fi.MICROSCOPE_READERS[".nd2"] is fi.Nd2Reader
     assert fi.MICROSCOPE_READERS[".oir"] is fi.OirReader
+    # A broken file is refused with the reader library's own error (a
+    # ValueError from liffile, czifile and oirfile, an OSError from nd2);
+    # any other error (TypeError ...) would be a mistake in the reader and
+    # fails the test (0.23.6, the review of 0.23.5: it took any error).
     with tempfile.TemporaryDirectory() as tmp:
         for suffix in (".lif", ".czi", ".nd2", ".oir"):
             path = Path(tmp) / f"broken{suffix}"
             path.write_bytes(b"not an image" * 10)
-            try:
+            with pytest.raises((ValueError, OSError)):
                 fi.open_file(path)
-            except Exception:
-                pass
-            else:
-                raise AssertionError(f"a broken {suffix} file was opened")
 
 
 def test_oir_channel_names_follow_the_data():

@@ -1,10 +1,10 @@
 ---
-title: "Volume Cropper 0.23.5"
-subtitle: "What has not been tested yet (30 November 2026)"
+title: "Volume Cropper 0.23.6"
+subtitle: "What has not been tested yet (3 December 2026)"
 lang: en
 ---
 
-Volume Cropper is checked by about 290 automatic tests and by scripted runs
+Volume Cropper is checked by about 300 automatic tests and by scripted runs
 of the real window, on **synthetic images** made for the purpose (with
 known true answers). Some parts have also been used on real data (see the
 end). Everything below has **not** been tried yet, or only partly. If you
@@ -24,6 +24,10 @@ issue on the tool's GitHub page), also when it worked.
   since 0.23.3 it starts napari through `start_napari.py`, with the
   fix for desktops without a graphics card; run on Windows only (the
   file starts napari), not yet on Linux, BARD or a Mac.
+- **Python 3.12 and 3.13** (0.23.6; the environment installs 3.14):
+  all automatic tests passed under both, with the same package
+  versions, and the maintainer tried the window briefly under both, on
+  Windows only.
 
 # File formats
 
@@ -47,11 +51,13 @@ issue on the tool's GitHub page), also when it worked.
   compared with Fiji yet: please compare your first OIR's voxel size and
   channel names with Fiji. Not tried: time-lapses. The reader cannot read
   compressed or tiled (mosaic) OIR files.
-- **Zeiss CZI:** tried on one file only, a 2D movie (one scene, one
+- **Zeiss CZI:** tried on two files: a 2D movie (one scene, one
   channel; in 0.17.1 also cropped in time, every 4th timepoint and as a
-  moving region). Not tried: z-stacks, several scenes or channels, tiles or
-  mosaics, light-sheet CZIs with several views or illuminations, CZIs split
-  over several files.
+  moving region) and, since 0.23.6, a confocal z-stack with three
+  channels (the whole stack, ranges of planes and single planes read
+  identical to the reading library's own; not yet cropped). Not tried:
+  several scenes, tiles or mosaics, light-sheet CZIs with several views
+  or illuminations, CZIs split over several files.
 - **Leica LIF:** tried on seven files (z-stacks with one to five channels,
   2D images, tile scans and an RGB image). Since 0.17.2 an RGB image opens
   as three channels (red, green, blue, in the order liffile gives); please

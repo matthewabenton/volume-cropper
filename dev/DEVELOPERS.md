@@ -67,6 +67,17 @@ BARD (reported by the maintainer, 2026-11-27). The crop code and the
 notebook need only zarr, numpy and scikit-image (plus matplotlib and tqdm
 for the notebook); they have also been run under Python 3.12.
 
+**Python versions (0.23.6):** `pyproject.toml` says
+`requires-python = ">=3.12,<3.15"`. On 2026-12-02 `env/environment.yml`
+was solved (`conda env create --dry-run`, Windows) with only its Python
+pin changed: 3.12, 3.13 and 3.14 solve with every other pin; 3.11 does
+not (oirfile has no 3.11 build at any version, even with twelve other
+pins dropped), nor does 3.15 yet (liffile, numcodecs and PyQt6 have no
+3.15 builds). Environments made that way (the same pins plus the test
+tools) passed the full test suite under 3.12.16 and 3.13.18, as under
+3.14.8. Raise the upper limit once those packages have 3.15 builds and
+the tests pass there.
+
 The tests run with **pytest** and **pytest-qt** (since 2026-11-30, after an
 expert's review: before, a home-made runner and helpers did their work).
 They need a developer environment: `env/environment.yml` plus the test

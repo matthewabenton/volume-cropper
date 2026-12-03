@@ -13,7 +13,10 @@ that:
 - the TIFF resolutions have a row of their own and say what they are;
 - (0.18.0) several regions, and several polygons, can be selected and
   deleted at once (asking first), and the region clicked last stays the
-  selected one.
+  selected one;
+- (0.23.6) no other image is opened, and "What to load" is not changed,
+  while a crop runs; the crop buttons say why when there is nothing to
+  crop.
 """
 
 from pathlib import Path
@@ -108,6 +111,87 @@ def test_save_as_tiff_button(tool_window, qtbot):
             qtbot.waitUntil(tiff_written, timeout=60_000)
             assert sorted(p.name for p in (tmp / "out").iterdir()) == [
                 "src_cube_level1.tif"]           # no .zarr, no temp folder
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_crop_buttons_say_why_nothing_happens(tool_window, qtbot,
+                                              monkeypatch):
+    """(0.23.6, the review of 0.23.5) Crop selected, Crop all and Save as
+    TIFF say why when there is nothing to crop (they did nothing)."""
+    from volume_cropper import crop_gui
+    told = []
+    monkeypatch.setattr(crop_gui.QMessageBox, "information",
+                        lambda parent, title, text, *args:
+                        told.append((title, text)))
+    with tempfile.TemporaryDirectory() as tmp:
+        make_test_image(Path(tmp) / "src.zarr")
+        viewer, panel = tool_window()
+        try:
+            panel._crop(True)
+            assert told[-1] == ("Crop", "Open an image first.")
+            from volume_cropper.load_dialog import LoadChoice
+            panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
+            qtbot.wait(300)
+            panel._crop(False)
+            assert told[-1] == ("Crop", "Draw a crop region first: press "
+                                "New region.")
+            panel._add_box()
+            panel.box_list.setCurrentRow(-1)      # none selected
+            panel._crop(False)
+            assert told[-1] == ("Crop", "Select a region in the list "
+                                "first, or press Crop all.")
+            panel._crop(False, tiff_only=True)
+            assert told[-1] == ("Save as TIFF",
+                                "Select a region in the list first.")
+            assert len(told) == 4
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_no_other_image_while_a_crop_runs(tool_window, qtbot, monkeypatch):
+    """(0.23.6, the review of 0.23.5) While a crop runs, Open… and "What
+    to load…" are off, and opening another image (also from code or the
+    plugin) or choosing again what to load is refused with a message:
+    opening closes the image the crop is reading (a zipped image's file).
+    The regions can still be edited (the crop works on a copy)."""
+    from volume_cropper import crop_gui
+    from volume_cropper.load_dialog import LoadChoice
+    told = []
+    monkeypatch.setattr(crop_gui.QMessageBox, "information",
+                        lambda parent, title, *args: told.append(title))
+    monkeypatch.setattr(crop_gui, "_choose",
+                        lambda *args, **kwargs: "Discard them")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        make_test_image(tmp / "src.zarr")
+        make_test_image(tmp / "other.zarr")
+        viewer, panel = _window_with_image(tool_window, qtbot,
+                                           tmp / "src.zarr")
+        try:
+            image = panel.image
+            assert panel.open_button.isEnabled()
+            assert panel.load_button.isEnabled()
+            panel._set_busy(True)                 # as when a crop starts
+            assert not panel.open_button.isEnabled()
+            assert not panel.load_button.isEnabled()
+            assert panel.cancel_button.isEnabled()
+            panel.open_image(tmp / "other.zarr", choice=LoadChoice())
+            panel._change_what_to_load()
+            assert panel.open_layers([]) is False
+            assert told == ["A crop is running"] * 3
+            assert panel.image is image
+            panel._add_box()                      # regions: still editable
+            assert len(panel.boxes) == 1
+            panel._set_busy(False)                # as when it has finished
+            assert panel.open_button.isEnabled()
+            assert panel.load_button.isEnabled()
+            panel.open_image(tmp / "other.zarr", choice=LoadChoice())
+            qtbot.wait(300)
+            assert panel.image is not image
+            assert panel.image.path.name == "other.zarr"
         finally:
             viewer.close()
             qtbot.wait(300)

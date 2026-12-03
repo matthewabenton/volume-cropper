@@ -127,6 +127,9 @@ MIN_LEVEL_SIZE = 64
 WORKERS = 8
 KEEP_POSITION = True
 
+# Where problems are reported (0.23.6; the guide's *Getting help*).
+ISSUES_URL = "https://github.com/matthewabenton/volume-cropper/issues"
+
 
 def display_unit(unit: str) -> str:
     return "µm" if unit == "micrometer" else vc.short_unit(unit)
@@ -348,6 +351,7 @@ class CropWidget(QWidget):
             "them in Fiji; their crops are saved as TIFF (OME-TIFF for the "
             "microscope formats).")
         row.addWidget(open_button)
+        self.open_button = open_button        # off while a crop runs
         self.load_button = _button("What to load…", self._change_what_to_load)
         self.load_button.setToolTip(
             "Choose again which channels, part of the image and levels are "
@@ -635,7 +639,8 @@ class CropWidget(QWidget):
         self._update_undo_buttons()
         help_label = _label(
             "Polygon (P) or lasso (Shift+P) on a few slices of any view; on "
-            "a projection it is a silhouette. Rectangle (R): a plain box. "
+            "a projection it is a silhouette. Rectangle (R): a plain "
+            "rectangular region. "
             "In 3D, drag the selected region's dots.")
         help_label.setToolTip(
             "All polygons of a region make one 3D shape through them, which "
@@ -1497,6 +1502,8 @@ class CropWidget(QWidget):
             into memory (default: all of its first image). channels and
             choice do not apply to files.
         """
+        if self._crop_running():
+            return
         if fi.is_file_image(path):
             opening = self._settings["opening"]
             if file_choice is None:                     # (0.18.0)
@@ -1615,6 +1622,8 @@ class CropWidget(QWidget):
         keep: hold the layers (see fi.LayerReader). Returns True if an
         image was opened.
         """
+        if self._crop_running():
+            return False
         layers = [getattr(layer, "__wrapped__", layer) for layer in layers]
         if not layers:
             QMessageBox.warning(
@@ -1749,7 +1758,7 @@ class CropWidget(QWidget):
     def _change_what_to_load(self):
         """Choose again what to load of the open image; the regions
         stay."""
-        if self.image is None:
+        if self.image is None or self._crop_running():
             return
         if self.image.in_memory and self._layer_reader is not None:
             # napari layers (0.13.0): read again, if they still exist
@@ -2246,7 +2255,7 @@ class CropWidget(QWidget):
              if (c := self._projection_cost(through, k))
              <= LARGE_PROJECTION_READ), None)
         name = {"max": "maximum", "mean": "mean"}[mode]
-        where = {"box": "the selected box", "slab": "the slab",
+        where = {"box": "the selected crop region", "slab": "the slab",
                  "range": "the chosen ranges"}.get(through, "the whole depth")
         text = (f"A {name} projection through {where} can read up to "
                 f"{vc.format_bytes(cost)} per view at the current resolution "
@@ -3193,18 +3202,24 @@ class CropWidget(QWidget):
         """Crop the selected region (or all), or with tiff_only (0.15.0,
         "Save as TIFF…") save the selected region straight to a TIFF at the
         chosen resolution, without an OME-Zarr crop."""
-        if self.image is None or not self.boxes:
+        # (0.23.6, the review of 0.23.5) say why nothing happens
+        title = "Save as TIFF" if tiff_only else "Crop"
+        if self.image is None:
+            QMessageBox.information(self, title, "Open an image first.")
             return
-        if tiff_only and self._selected() < 0:
-            QMessageBox.information(self, "Save as TIFF",
-                                    "Select a region in the list first.")
+        if not self.boxes:
+            QMessageBox.information(
+                self, title, "Draw a crop region first: press New region.")
+            return
+        if self._selected() < 0 and not all_boxes:
+            QMessageBox.information(
+                self, title, "Select a region in the list first"
+                + ("." if tiff_only else ", or press Crop all."))
             return
         if all_boxes:
             boxes = self.boxes
-        elif self._selected() >= 0:
-            boxes = [self.boxes[self._selected()]]
         else:
-            return
+            boxes = [self.boxes[self._selected()]]
         boxes = copy.deepcopy(boxes)   # later edits must not affect the run
         if not self.out_edit.text().strip():
             self._choose_output()
@@ -3254,7 +3269,7 @@ class CropWidget(QWidget):
                 "These outputs exist already:\n"
                 + "\n".join(p.name for p in existing)
                 + "\n\nTick 'Overwrite earlier crops' to replace them, "
-                "or rename the boxes.")
+                "or rename the crop regions.")
             return
         try:   # every box, before the first one is written
             for box, tiff_path in zip(boxes, tiff_paths):
@@ -3357,6 +3372,23 @@ class CropWidget(QWidget):
         self.tiff_button.setEnabled(not busy)
         self.cancel_button.setEnabled(busy)
         self.cancel_button.setText("Cancel")
+        # (0.23.6) no other image and no new "What to load" while a crop
+        # reads this one (see _crop_running)
+        self.open_button.setEnabled(not busy)
+        self.load_button.setEnabled(not busy and self.image is not None)
+
+    def _crop_running(self) -> bool:
+        """Whether a crop is running; if so, says that no other image can
+        be opened (and "What to load" not changed) until it has finished.
+        (0.23.6, the review of 0.23.5: opening another image closes the
+        one the crop is reading, e.g. a zipped image's file. Editing the
+        regions stays possible: the crop works on a copy of them.)"""
+        if self._busy:
+            QMessageBox.information(
+                self, "A crop is running",
+                "A crop is being written from this image. Wait until it "
+                "has finished, or press Cancel, then try again.")
+        return self._busy
 
     def _cancel_crop(self):
         """Ask the running crop to stop; it stops once the parts being
@@ -3432,15 +3464,15 @@ class CropWidget(QWidget):
             QMessageBox.warning(
                 self, "Check failed",
                 "The check against the source found problems. The crops "
-                "were kept, and their record says that the check failed; "
-                "please send this message to the maintainer.\n\n"
+                "were kept, and their record says that the check failed. "
+                f"Please report it, with this message, at {ISSUES_URL}\n\n"
                 + "\n\n".join(failed[:10]))
         if failed_tiffs:
             QMessageBox.warning(
                 self, "TIFF check failed",
                 "The check of the TIFF against its crop found problems. The "
-                "TIFFs were kept (the crops themselves are not affected); "
-                "please send this message to the maintainer.\n\n"
+                "TIFFs were kept (the crops themselves are not affected). "
+                f"Please report it, with this message, at {ISSUES_URL}\n\n"
                 + "\n\n".join(failed_tiffs[:10]))
         self._last_output = results[-1].path
         self.open_last_button.setEnabled(True)
