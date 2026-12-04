@@ -62,10 +62,8 @@ class ChannelsPanel(QWidget):
         self.list.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection)
         self.list.setToolTip(
-            "Click a channel to choose it for Levels (histogram, contrast, "
-            "gamma, auto-contrast). Untick it to hide it in all views: a "
-            "hidden channel is not read at all (less memory and network). "
-            "The menu sets its colour.")
+            "Click a channel to choose it for Levels. Untick it to hide it "
+            "in all views (a hidden channel is not read).")
         self.list.currentRowChanged.connect(self._chosen)
         layout.addWidget(self.list)
 

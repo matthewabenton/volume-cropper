@@ -22,7 +22,7 @@ It is made for researchers without programming experience: everything is
 done in the window. A Jupyter notebook and a command line are there for
 very large or repeated crops.
 
-**Status:** beta, version 0.23.6. What is new:
+**Status:** beta, version 0.24.0. What is new:
 [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf). What has and has not been tested
 yet: [NOT_YET_TESTED.pdf](docs/NOT_YET_TESTED.pdf).
 
@@ -48,10 +48,10 @@ understand the code base myself. Feedback is very welcome: please open an
   and a record of where it came from. Every crop is checked against the
   source after writing. The source image is only read, never changed.
 - **Four linked views.** XY, YZ, XZ and 3D, with crop regions drawn as
-  boxes that freehand outlines can shape, and a preview of exactly what
-  will be saved.
-- **A TIFF for Fiji.** Any region can also be saved as a TIFF at a resolution of your choice that Fiji
-  opens directly.
+  boxes that freehand outlines can shape, resized by dragging their edges
+  in any view, and a preview of exactly what will be saved.
+- **A TIFF for Fiji.** Any region, or the whole image, can also be saved as
+  a TIFF at a resolution of your choice that Fiji opens directly.
 - **TIFF and proprietary microscope formats too.** TIFF, OME-TIFF, Leica
   LIF (tile scans stitched), Zeiss CZI, Nikon ND2 and Olympus OIR files
   are read into memory, and their crops are saved as TIFF.
@@ -65,7 +65,7 @@ understand the code base myself. Feedback is very welcome: please open an
 - **napari plugin (optional).** Crop image layers that napari opened with
   another plugin.
 
-![The Volume Cropper window with the synthetic demo image: the XY, YZ, XZ and 3D views with a crop region and its outline, and the panel with the image, view, channel and Levels settings on the right.](docs/images/main_window.jpg)
+![The Volume Cropper window with the synthetic demo image: the XY, YZ, XZ and 3D views with a crop region and its outline, and the panel with the image, view, channel and Levels settings on the right, and the crop buttons below.](docs/images/main_window.jpg)
 
 ## System requirements
 
@@ -93,7 +93,7 @@ once.
 
 If you have never used conda or a terminal before, follow the four steps
 below exactly. The user guide,
-[USER_GUIDE_0236.pdf](docs/USER_GUIDE_0236.pdf), has the same steps with
+[USER_GUIDE_0240.pdf](docs/USER_GUIDE_0240.pdf), has the same steps with
 more detail.
 
 ### Step 1: install conda (once)
@@ -194,8 +194,11 @@ shared copy.
   Miniforge Prompt, not the Command Prompt or PowerShell. On Mac and Linux,
   type `source ~/miniforge3/etc/profile.d/conda.sh` first (with the folder
   of your conda).
-- **The environment already exists** (from an earlier version): update it
-  with `conda env update -n volume_cropper -f <tool folder>/env/environment.yml`.
+- **"The conda environment "volume_cropper" was not found":** create it
+  (step 3). The launchers use no other environment in its place.
+- **The environment already exists** (from an earlier version), or the
+  window stops with "No module named …": update it with
+  `conda env update -n volume_cropper -f <tool folder>/env/environment.yml`.
 - **conda is in an unusual folder, or the environment has another name:**
   set `VOLUME_CROPPER_CONDA` or `VOLUME_CROPPER_ENV` before starting the
   launcher.
@@ -223,12 +226,13 @@ shared copy.
 3. **Draw a crop region:** press **New region** (under *Crop regions*),
    hover over the XY view (top left), press **R** and drag a rectangle
    around one of the objects. The region `crop01` appears in all views.
-4. **Set its depth:** in the XZ view (bottom left), drag the region's
-   edges, or type the numbers under *Crop regions*. Press **Finish
-   region**.
-5. **Crop:** under *Output*, choose a folder of your own (never inside the
-   image), and press **Crop selected**. When it says "checked OK", press
-   *Open last crop in a new window* to look at the result.
+4. **Set its depth:** press **Move view** (or the key **Z**), then in the
+   XZ view (bottom left) drag the region's top and bottom edges. Press
+   **Finish region**.
+5. **Crop:** under *Output*, press **Crop and save as OME-Zarr…**. In its
+   window, choose an output folder of your own with *Browse…* (never inside
+   the image) and press **Crop**. When the *Output* part says "Done.", open
+   the crop with *Open…* to look at it.
 
 The user guide continues from here: outlines, previews, time-lapses, the
 Autocropper and microscope files.
@@ -271,7 +275,7 @@ crop image layers that napari opened with another plugin's reader.
 
 ## Documentation
 
-- [USER_GUIDE_0236.pdf](docs/USER_GUIDE_0236.pdf): the user guide, from
+- [USER_GUIDE_0240.pdf](docs/USER_GUIDE_0240.pdf): the user guide, from
   installing to every part of the window, time-lapses, the Autocropper,
   large crops and what to do when something goes wrong.
 - [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf): what is new in each version,
@@ -309,7 +313,7 @@ window helps most.
 If Volume Cropper helps your research, please cite it with the version you
 used (each crop records the version that made it, in its provenance):
 
-> Benton, M. (2026). Volume Cropper (version 0.23.6) [Computer software].
+> Benton, M. (2026). Volume Cropper (version 0.24.0) [Computer software].
 > EMBL. <https://github.com/matthewabenton/volume-cropper>
 
 ## Authors and acknowledgements

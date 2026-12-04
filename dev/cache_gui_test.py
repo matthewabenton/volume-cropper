@@ -52,7 +52,7 @@ viewer.window._qt_window.resize(1600, 1000)
 pump(1)
 try:
     # 1. A small cache: it never holds more than its size.
-    w.cache_spin.setValue(0.1)               # the field has one decimal
+    crop_gui._set_cache_size(0.1)            # (0.24.0: set in Settings)
     pump(0.5)
     w.open_image(DEMO, choice=LoadChoice(show_3d=True))   # 102 MB image
     pump(4)
@@ -62,7 +62,7 @@ try:
     check("napari's setting follows", abs(settings.cache - 0.1) < 1e-9
           and settings.enabled)
     # 2. A large cache: showing a channel again reads nothing.
-    w.cache_spin.setValue(2.0)
+    crop_gui._set_cache_size(2.0)
     pump(0.5)
     read_during(lambda: w.show_checks[1].setChecked(False))
     read_during(lambda: w.show_checks[1].setChecked(True))      # fills it
@@ -71,18 +71,22 @@ try:
     check("show again with a warm cache reads nothing", mb < 0.5,
           f"{mb:.1f} MB")
     pump(2.5)
-    print("   panel:", w.cache_info.text(), flush=True)
-    check("panel shows the amount used", w.cache_info.text().endswith("used")
-          and not w.cache_info.text().startswith("0 B"))
+    # (0.24.0) the figure and Clear cache are in the Settings dialog
+    dialog = crop_gui.SettingsDialog(w)
+    print("   Settings:", dialog.cache_info.text(), flush=True)
+    check("Settings shows the amount used",
+          dialog.cache_info.text().endswith("used")
+          and not dialog.cache_info.text().startswith("0 B"))
     # 3. Clear: empty, and showing the channel again reads it again.
-    w._clear_cache()
+    dialog._clear_cache()
+    dialog.reject()
     check("Clear empties the cache", crop_gui._dask_cache().total_bytes == 0)
     read_during(lambda: w.show_checks[1].setChecked(False))
     mb = read_during(lambda: w.show_checks[1].setChecked(True))
     check("after Clear, showing the channel reads it again", mb > 0.5,
           f"{mb:.1f} MB")
     # 4. 0 switches the cache off.
-    w.cache_spin.setValue(0.0)
+    crop_gui._set_cache_size(0.0)
     pump(0.5)
     check("0 GB switches it off", not settings.enabled
           and crop_gui._dask_cache().available_bytes == 0)

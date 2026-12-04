@@ -94,6 +94,11 @@ HANDLE_APPLY_S = 0.15
 # region's edges round outward to its voxel grid.
 REGION_MIN_SIZE = 128
 VIEWS_2D = ("XY", "XZ", "YZ")
+# (0.24.0, the user's wish) The side views have their own resolution choice:
+# LIKE_XY (the level the XY view shows, also as it follows the zoom), None
+# (Auto: napari's rule for each view's own zoom) or a level number.
+SIDE_VIEWS = ("XZ", "YZ")
+LIKE_XY = "like_xy"
 COLUMNS = (("XY", "XZ"), ("YZ", "3D"))     # the grid, column by column
 # One colour per plane, used for the view titles and for the crosshair line
 # that marks where that plane cuts the other views.
@@ -117,6 +122,29 @@ MARK = 5.0      # half the size of a crossing mark (screen pixels)
 # views; zooming in brings the hidden ones back.
 MARK_SPACING = 6 * MARK
 FADED_ALPHA = 0.3
+# (0.24.0, the user's report) napari's shape tools that Volume Cropper does
+# not use: their keys do nothing on the "crop regions" layers (E ellipse,
+# L line, Shift+L polyline, T path, 7 transform, F/B front/back, Ctrl+C/V
+# copy/paste: each made new regions or changed one unasked), and a mode
+# not in TOOL_MODES (e.g. chosen in napari's own layer controls) is
+# switched back. TOOL_HELP is shown at the right of the status bar, always
+# (napari's own key list, which it leaves out while it shows a position,
+# is emptied).
+UNUSED_SHAPE_ACTIONS = (
+    "napari:activate_add_ellipse_mode", "napari:activate_add_line_mode",
+    "napari:activate_add_polyline_mode", "napari:activate_add_path_mode",
+    "napari:activate_shapes_transform_mode", "napari:copy_selected_shapes",
+    "napari:paste_shape", "napari:move_shapes_selection_to_front",
+    "napari:move_shapes_selection_to_back")
+TOOL_MODES = ("pan_zoom", "add_rectangle", "add_polygon",
+              "add_polygon_lasso", "select", "direct", "vertex_insert",
+              "vertex_remove")
+TOOL_HELP = ("R rectangle · P polygon · Shift+P lasso · S select · "
+             "D edit points · I / X add / remove a point · Z move view · "
+             "J move the other views here · Delete delete · Ctrl+Z undo")
+# (0.24.0) the 3D view's tip: dragging the selected region's dots
+TIP_3D = ("Drag a face's dot to move that face, the centre dot to move the "
+          "region. Shift resizes around the centre, Ctrl rounds the values.")
 # (0.16.0) The layers the views make for themselves (region lines,
 # crosshair, preview, shading) carry this in their metadata; the window
 # hides them in napari's layer list (crop_gui._hide_tool_layers).
@@ -525,13 +553,16 @@ def level_for_pixel(image: vc.OmeZarrImage, levels: list[int],
 
 def fitted_levels(image: vc.OmeZarrImage, region: LoadedRegion,
                   canvas_sizes: dict, level_2d: int | None = None,
-                  exact: bool = False) -> dict:
+                  exact: bool = False, side_level=LIKE_XY,
+                  side_exact: bool = False) -> dict:
     """The level each 2D view shows right after opening, when the loaded
     region is fitted into the views: {"XY": level, "XZ": ..., "YZ": ...}.
 
     canvas_sizes: {view name: (height, width)} in screen pixels. The views
     share one zoom, the largest that fits the region into every 2D view
-    with napari's margin of 5 %.
+    with napari's margin of 5 %. level_2d, exact: the XY view's choice;
+    side_level, side_exact: the XZ and YZ views' (0.24.0; LIKE_XY: the
+    level XY shows, None: from their own zoom, or a level).
     """
     orders = view_orders(image)
     zooms = []
@@ -542,22 +573,33 @@ def fitted_levels(image: vc.OmeZarrImage, region: LoadedRegion,
                                 in zip(canvas_sizes[name], extents)))
     pixel = 1 / min(zooms)                     # µm per screen pixel
     n = region.n_levels
-    cap = None if level_2d is None else min(level_2d, n - 1)
-    levels = pyramid_levels(n, cap, exact)
-    return {name: level_for_pixel(image, levels, orders[name][-2:], pixel)
-            for name in VIEWS_2D}
+
+    def allowed(level, exact):
+        return pyramid_levels(n, None if level is None else min(level, n - 1),
+                              exact)
+
+    xy = level_for_pixel(image, allowed(level_2d, exact), orders["XY"][-2:],
+                         pixel)
+    levels = {"XY": xy}
+    for name in SIDE_VIEWS:
+        levels[name] = (xy if side_level == LIKE_XY else level_for_pixel(
+            image, allowed(side_level, side_exact), orders[name][-2:], pixel))
+    return levels
 
 
 def open_read_bytes(image: vc.OmeZarrImage, region: LoadedRegion,
                     n_channels: int, canvas_sizes: dict,
                     level_2d: int | None = None, show_3d: bool = False,
-                    level_3d: int | None = None) -> int:
+                    level_3d: int | None = None,
+                    side_level=LIKE_XY) -> int:
     """About how many bytes opening reads (uncompressed; the files are
     usually smaller): the three 2D planes at the levels napari will pick,
     the 3D view's volume if it is shown, and the contrast preview. Moving
-    around or zooming in reads more."""
+    around or zooming in reads more. side_level: the XZ and YZ views'
+    choice (0.24.0, see fitted_levels)."""
     orders = view_orders(image)
-    levels = fitted_levels(image, region, canvas_sizes, level_2d)
+    levels = fitted_levels(image, region, canvas_sizes, level_2d,
+                           side_level=side_level)
     total = sum(plane_read_bytes(image, levels[name],
                                  tuple(orders[name][-2:]), region, n_channels)
                 for name in VIEWS_2D)
@@ -585,6 +627,132 @@ def rectangle_ranges(vertices, plane: tuple[str, str],
         ranges[axis] = (max(float(vertices[:, k].min()), low),
                         min(float(vertices[:, k].max()), high))
     return ranges
+
+
+def _unused_shape_key(layer) -> None:
+    """Do nothing: bound to the keys of napari's unused shape tools."""
+
+
+def _block_unused_shape_keys(layer) -> None:
+    """Make the keys of napari's unused shape tools do nothing on a layer.
+
+    (0.24.0) napari binds its shape shortcuts on the Shapes CLASS keymap
+    (shared by every Shapes layer). A key bound on the layer's own
+    (instance) keymap is looked up first, so binding it to a function
+    that does nothing blocks napari's tool. Not to ``...`` (Ellipsis),
+    napari's documented "blocker": napari 0.9.2 reads the name of every
+    bound function on each real key press (to find keys that repeat when
+    held), Ellipsis has none, and the window closed on the first key
+    press (found by the visible check, 2026-12-03).
+    The keys are read from napari's settings, so a shortcut someone
+    changed in napari's Preferences is blocked too.
+    """
+    from napari.settings import get_settings
+    shortcuts = get_settings().shortcuts.shortcuts
+    for action in UNUSED_SHAPE_ACTIONS:
+        for key in shortcuts.get(action, []):
+            layer.bind_key(key, _unused_shape_key, overwrite=True)
+
+
+def _unit_text(unit: str | None) -> str:
+    """A unit as the status bar shows it ("µm" for micrometer)."""
+    if not unit:
+        return ""
+    return "µm" if unit == "micrometer" else vc.short_unit(unit)
+
+
+def _value_text(value) -> str:
+    """A voxel value for the status bar: whole numbers as they are,
+    others with 4 significant digits."""
+    array = np.asarray(value)
+    if array.size != 1:
+        return "/".join(_value_text(v) for v in array.ravel())
+    item = array.item()
+    if isinstance(item, (bool, int)):
+        return str(item)
+    return f"{item:.4g}"
+
+
+def _keys_label(status_bar):
+    """The tool's key list (TOOL_HELP) for the right of the status bar.
+
+    (0.24.0, the user's wish) A label of the tool's own, added with Qt's
+    ``addPermanentWidget`` (a status bar's "permanent" widgets stay at
+    its right end). It is shortened with "…" when the window is narrow,
+    and never takes more than half of the status bar, so the position and
+    value on the left keep their room. The full list is its tooltip.
+    """
+    from qtpy.QtCore import QEvent, QObject
+    from superqt import QElidingLabel
+
+    label = QElidingLabel(TOOL_HELP)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setElideMode(Qt.TextElideMode.ElideRight)
+    label.setToolTip(TOOL_HELP)
+
+    class HalfWidth(QObject):
+        """Caps the label at half the status bar's width, on each resize
+        (an "event filter" sees the status bar's events first)."""
+
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Resize:
+                label.setMaximumWidth(max(80, watched.width() // 2))
+            return False                 # the status bar still handles it
+
+    label._half_width = HalfWidth(label)  # (kept alive by the label)
+    status_bar.installEventFilter(label._half_width)
+    label.setMaximumWidth(max(80, status_bar.width() // 2))
+    status_bar.addPermanentWidget(label)
+    return label
+
+
+def is_axis_aligned(vertices, tolerance: float = 1e-6) -> bool:
+    """(0.24.0) True if a rectangle's corners still lie on lines along the
+    view's two axes, i.e. it was not rotated (napari's Select tool has a
+    rotation handle; a crop region cannot be rotated). A rectangle has two
+    distinct values per axis among its four corners."""
+    vertices = np.asarray(vertices, dtype=float)[:, -2:]
+    for k in range(2):
+        values = np.sort(vertices[:, k])
+        span = max(float(values[-1] - values[0]), 1.0)
+        distinct = 1 + int(np.sum(np.diff(values) > tolerance * span))
+        if distinct > 2:
+            return False
+    return True
+
+
+def edited_ranges(new: dict, shown: dict, requested: dict) -> dict:
+    """(0.24.0) The region's requested ranges after its rectangle in a view
+    was edited.
+
+    The rectangle shows the region as cropped (`shown`: rounded outward to
+    whole voxels), but the region keeps the ranges as drawn or typed
+    (`requested`). An edit is applied as a change: each edge of the
+    requested range moves as far as that edge of the rectangle moved, and
+    an edge that did not move stays exactly where it was. (Taking the
+    rectangle's new edges as the request would add the rounding to the
+    region at every edit, up to a voxel each time.) A move (both edges by
+    the same distance) keeps the requested size exactly, as a moving
+    region's edits need (core.set_ranges_at tells a move from a resize by
+    the size).
+
+    new, shown, requested: {axis: (low, high)} in µm, for the view's two
+    axes (new) and at least those (shown, requested).
+    """
+    out = {}
+    for axis, (low, high) in new.items():
+        s_low, s_high = shown[axis]
+        r_low, r_high = requested[axis]
+        tolerance = 1e-6 * max(abs(s_high - s_low), 1.0)
+        d_low, d_high = low - s_low, high - s_high
+        if abs(d_low) <= tolerance:
+            d_low = 0.0
+        if abs(d_high) <= tolerance:
+            d_high = 0.0
+        if abs(d_low - d_high) <= tolerance:      # a move: one distance
+            d_high = d_low
+        out[axis] = (r_low + d_low, r_high + d_high)
+    return out
 
 
 def keys_in_plane(box: vc.CropBox, plane: tuple[str, str]) -> dict:
@@ -1155,7 +1323,9 @@ class View:
     # 2D views: the boxes' solid and dashed lines ("boxes", "selected")
     outline_layers: dict = field(default_factory=dict)
     box_layers: list = field(default_factory=list)   # 3D: one per box
-    handles: Points | None = None    # 3D: the selected box's dots (0.18.0)
+    # the selected box's dots: 3D, its faces and centre (0.18.0); 2D, the
+    # middles of its rectangle's edges and its centre (0.24.0)
+    handles: Points | None = None
     surface_layers: list = field(default_factory=list)  # 3D: outlines
     mask_layers: list = field(default_factory=list)  # 3D: dimmed/grey part
     plane_layers: dict = field(default_factory=dict)  # 3D view only
@@ -1178,6 +1348,10 @@ class OrthoViews:
         self.region: LoadedRegion | None = None  # what is read and shown
         self.level_2d: int | None = None       # None = automatic
         self.exact_2d = False
+        # (0.24.0, the user's wish) XZ and YZ: LIKE_XY (the default; the
+        # level XY shows), None (automatic) or a level; see _levels_for
+        self.side_level: int | str | None = LIKE_XY
+        self.side_exact = False
         self.show_3d = False
         self.level_3d: int | None = None       # None = auto_3d_level()
         self._level_3d_used = 0                # the 3D view's level now
@@ -1251,9 +1425,15 @@ class OrthoViews:
         self.on_box_picked = None      # f(index): a box clicked in 3D
         self._drag_3d = None           # the dot being dragged, see below
         self._last_face = None         # (box, axis, side) for Up/Down
+        # (0.24.0) a region's edge (or corner, or centre) dragged in a 2D
+        # view: (view name, box index), see _edge_drag; and per 2D view
+        # whether the pointer's shape was set to a resize arrow
+        self._drag_2d = None
+        self._edge_cursor: dict = {}
         self.on_boxes_changed = None   # f({index: (ranges, outline, key)}, plane)
         self.on_boxes_removed = None   # f([(index, key), ...], plane)
         self.on_tool_changed = None    # f(mode): the drawing tool changed
+        self._tool_mode = "pan_zoom"   # (0.24.0) the last allowed tool
         # (0.16.0) Seeds of "Autocropper", {axis: value}, drawn in
         # the 2D views (set_seeds). While on_seed_click is set, a click (no
         # drag) in a 2D view with the pan/zoom tool calls it with the point
@@ -1261,7 +1441,7 @@ class OrthoViews:
         # the click, the others from the cursor: the slice and timepoint),
         # and the view's name.
         self.seeds: list[dict] = []
-        self.on_seed_click = None      # f(point, view name)
+        self.on_seed_click = None      # f(point, view name); a property
         # (0.17.0) where and how seed k is drawn at a time:
         # f(k, seed, time) -> (point {axis: value}, rgba); None = where it
         # was clicked, in SEED_COLOR. Set by the panel (a seed follows the
@@ -1409,7 +1589,126 @@ class OrthoViews:
         for button in (buttons.ndisplayButton, buttons.rollDimsButton,
                        buttons.transposeDimsButton, buttons.gridViewButton):
             button.setVisible(False)
+        self._setup_status_bar()
         self._connect_views()
+
+    def _setup_status_bar(self):
+        """(0.24.0, the user's wish) The window's status bar shows, on the
+        left, the position and the channels' values under the mouse in
+        whichever view it is over (napari does that for XY only, and there
+        for the active layer, the crop regions: XZ, YZ and 3D are viewers
+        of their own), and on the right, always, the tool's keys."""
+        self.keys_label = _keys_label(
+            self.viewer.window._qt_window.statusBar())
+        # channel names come from files: shown as plain text, never as Qt
+        # rich text (napari's label would take either; DEVELOPERS.md)
+        coordinates = getattr(self.viewer.window._status_bar,
+                              "_coordinates", None)
+        if coordinates is not None:
+            coordinates.setTextFormat(Qt.TextFormat.PlainText)
+        # napari works out XY's status itself, in a thread, at every move
+        # over XY, and would put its own text over ours: it is not asked to
+        # (its "status checker" thread keeps waiting)
+        thread = getattr(self.viewer.window._qt_window, "status_thread",
+                         None)
+        if thread is not None:
+            try:
+                self.viewer.cursor.events.position.disconnect(
+                    thread.trigger_status_update)
+            except Exception:       # not connected (another napari version)
+                pass
+        self._status_from = None         # the view to report, if any
+        for name in (*VIEWS_2D, "3D"):
+            self.views[name].model.cursor.events.position.connect(
+                partial(self._on_view_cursor, name))
+
+    def _on_view_cursor(self, name: str, event=None):
+        """The mouse moved over a view. Many moves can come at once: the
+        status is worked out once, when Qt is next free."""
+        if self._status_from is None:
+            QTimer.singleShot(0, self._show_view_status)
+        self._status_from = name
+
+    def _show_view_status(self):
+        """Put the status of the view under the mouse into the window's
+        status bar: for XY, XZ and YZ the tool's own (status_text); for 3D
+        napari's (layer, position, value)."""
+        name, self._status_from = self._status_from, None
+        view = self.views.get(name)
+        if view is None or not view.model.mouse_over_canvas:
+            return
+        try:
+            if name in VIEWS_2D:
+                text = self.status_text(view)
+                # napari wants text in every field (None is refused)
+                status = {"layer_base": "", "source_type": "",
+                          "plugin": "", "coordinates": text}
+            else:
+                view.model.update_status_from_cursor()
+                status = view.model.status
+        except Exception:
+            # The status line is a convenience: a view that is just being
+            # filled (layers replaced while reading) must not raise an
+            # error box at every mouse move. The next move tries again.
+            return
+        self.viewer.status = status
+
+    def status_text(self, view: View) -> str:
+        """(0.24.0, the user's choice) The status bar's text for the mouse
+        over a 2D view: the position on every axis (the timepoint as a
+        number, 1 = the first; the others in their unit) and the value of
+        each shown channel there, from the level the view shows (named
+        when it is not level 0), over a projection the projected value,
+        e.g. "z 396.6  y 500.0  x 563.9 µm · nuclei 812, membranes 95"."""
+        if self.image is None:
+            return ""
+        position = tuple(view.model.cursor.position)
+        order = list(view.order)
+        if len(position) < len(order):
+            return ""
+        where = dict(zip(order, position[-len(order):]))
+        image = self.image
+        level0 = image.levels[0]
+        pieces = []           # [text, unit]; unit None for the timepoint
+        for i, axis in enumerate(image.axis_names):
+            if axis not in where:
+                continue
+            if image.axes[i].get("type") == "time":
+                n = int(round((where[axis] - level0.translation[i])
+                              / level0.scale[i]))
+                pieces.append([f"{axis} {n + 1}", None])
+            else:
+                pieces.append([f"{axis} {where[axis]:.1f}",
+                               _unit_text(image.unit(axis))])
+        # the unit once, after the last axis, when all axes share it (as
+        # usual); otherwise after each
+        units = {unit for _, unit in pieces if unit is not None}
+        last = max((k for k, (_, unit) in enumerate(pieces)
+                    if unit is not None), default=None)
+        for k, piece in enumerate(pieces):
+            if piece[1] and (len(units) > 1 or k == last):
+                piece[0] += f" {piece[1]}"
+        text = "  ".join(piece[0] for piece in pieces)
+        values, level = [], 0
+        labels = image.channel_labels or ["image"]
+        for k, layer in enumerate(view.channel_layers):
+            if not layer.visible:
+                continue
+            value = layer.get_value(position, world=True)
+            if isinstance(value, tuple):          # multiscale: (level, v)
+                shown_level, value = value
+                levels = getattr(layer, "vc_levels", None)
+                if levels is not None and shown_level is not None:
+                    level = levels[min(shown_level, len(levels) - 1)]
+            if value is None:
+                continue
+            name = labels[k] if k < len(labels) else f"channel {k}"
+            values.append(f"{name} {_value_text(value)}")
+        if values:
+            text += " · " + ", ".join(values)
+            if level:
+                text += f" (level {level})"
+        return text
 
     def add_side_panel(self, widget: QWidget):
         """Put a panel to the right of the four views. The border between
@@ -1484,6 +1783,10 @@ class OrthoViews:
             view.model.bind_key("j", self._jump_key(view), overwrite=True)
             view.model.mouse_drag_callbacks.append(self._seed_click(view))
             view.model.mouse_drag_callbacks.append(self._gap_draw(view))
+            # (0.24.0) the selected region's edges, corners and centre
+            # dragged with Move view; the pointer shows what a press grabs
+            view.model.mouse_drag_callbacks.append(self._edge_drag(view))
+            view.model.mouse_move_callbacks.append(self._edge_hover(view))
             view.model.mouse_double_click_callbacks.append(self._cancel_seed)
             scale_bar(view.model).visible = True
         self.views["3D"].model.dims.events.point.connect(
@@ -1493,6 +1796,9 @@ class OrthoViews:
         # keys free (Left/Right step the sliders)
         model_3d = self.views["3D"].model
         model_3d.mouse_drag_callbacks.append(self._handle_drag)
+        # (0.24.0) how to drag them, as a short tip on the 3D view (it was a
+        # long tip on a help text in the panel, which went)
+        self._qt_viewers["3D"].canvas.native.setToolTip(TIP_3D)
         camera(model_3d).events.zoom.connect(self._size_3d_markers)
         for key, steps in (("Up", 1), ("Down", -1), ("Shift-Up", 10),
                            ("Shift-Down", -10)):
@@ -1667,6 +1973,16 @@ class OrthoViews:
                 units=layer_units(image, list(view.plane)),
                 axis_labels=list(view.plane))
             view.model.layers.append(view.seeds)
+            # (0.24.0) the selected region's dots: the middle of each edge
+            # of its rectangle and its centre, as in 3D (_sync_handles_2d)
+            view.handles = Points(
+                np.zeros((0, 2)), ndim=2, name="region handles",
+                metadata=dict(HELPER), border_width=0.15,
+                border_color="white", visible=False,
+                blending="translucent_no_depth",
+                units=layer_units(image, list(view.plane)),
+                axis_labels=list(view.plane))
+            view.model.layers.append(view.handles)
             view.shapes = Shapes(
                 ndim=2, name="crop regions", face_color="transparent",
                 edge_color=BOX_COLORS[0], blending="translucent_no_depth",
@@ -1676,16 +1992,23 @@ class OrthoViews:
             view.shapes.current_face_color = "transparent"
             view.model.layers.append(view.shapes)
             view.shapes.events.data.connect(partial(self._on_shapes, view))
+            # (napari's own mode handler was connected when the layer was
+            # added, so _on_mode runs after it: its help text is replaced)
             view.shapes.events.mode.connect(partial(self._on_mode, view))
+            _block_unused_shape_keys(view.shapes)
             view.model.layers.selection.active = view.shapes
+            self._clear_napari_help(view)
         self._build_3d()
         self._set_cursor(dict(self.cursor))
         self.reset_cameras()
         self._zoom_to_level()                                 # (0.18.0)
+        if self.side_level == LIKE_XY:
+            # (0.24.0) XZ and YZ at the level XY will show at this zoom
+            # (they were built before the cameras were fitted)
+            self._levels_shown.pop("XY", None)
+            self._set_side_layers(self._xy_level(), show=False)
         self._draw_seeds()
-        for name in VIEWS_2D:                 # now it is safe to draw
-            for k, layer in enumerate(self.views[name].channel_layers):
-                layer.visible = self.display[k]["visible"]
+        self._show_channel_layers(VIEWS_2D)   # now it is safe to draw
 
     def _remove_layers(self, view: View, layers=None):
         """Remove layers from a view (None = all of them) safely.
@@ -1815,14 +2138,76 @@ class OrthoViews:
         return array.transpose([names.index(a) for a in order])
 
     def _levels_for(self, view: View) -> list[int]:
+        """The pyramid levels a view's layers hold (napari picks among
+        them by the zoom). XY: its choice (level_2d, exact_2d). (0.24.0)
+        XZ and YZ: their own (side_level, side_exact); with LIKE_XY only
+        the level XY shows (_xy_level), so that zoomed out they no longer
+        read a finer level than XY (their z voxels are coarser than x and
+        y, so napari's rule kept them on finer levels: the user's item 1)."""
         if view.name == "3D":
             return [self._level_3d_used]       # set when the view is built
         n = self.region.n_levels
-        level = None if self.level_2d is None else min(self.level_2d, n - 1)
-        return pyramid_levels(n, level, self.exact_2d)
+        if view.name in SIDE_VIEWS:
+            if self.side_level == LIKE_XY:
+                return [self._xy_level()]
+            level, exact = self.side_level, self.side_exact
+        else:
+            level, exact = self.level_2d, self.exact_2d
+        return pyramid_levels(n, None if level is None else min(level, n - 1),
+                              exact)
 
-    def _build_channel_layers(self, view: View, show: bool = True):
-        """(Re)create a view's channel layers at the current level choice.
+    def _xy_level(self) -> int:
+        """(0.24.0) The level the XY view shows: napari's pick once it has
+        read (_levels_shown), before that the level napari will pick at
+        XY's zoom now (level_for_pixel is napari's rule)."""
+        shown = self._levels_shown.get("XY")
+        if shown is not None:
+            return shown
+        view = self.views["XY"]
+        zoom = camera(view.model).zoom
+        return level_for_pixel(self.image, self._levels_for(view),
+                               list(view.plane), 1.0 / zoom)
+
+    @staticmethod
+    def _built_levels(view: View) -> tuple:
+        """The levels a view's channel layers were built with."""
+        layers = view.channel_layers
+        return tuple(getattr(layers[0], "vc_levels", ())) if layers else ()
+
+    def _show_channel_layers(self, names):
+        """Show these views' channel layers as the channels are set."""
+        for name in names:
+            for k, layer in enumerate(self.views[name].channel_layers):
+                layer.visible = self.display[k]["visible"]
+
+    def _set_side_layers(self, level: int, show: bool):
+        """(0.24.0) Like XY: rebuild the XZ and YZ views whose layers do
+        not hold exactly this level (keeping their place)."""
+        names = [n for n in SIDE_VIEWS
+                 if self._built_levels(self.views[n]) != (level,)]
+        if not names:
+            return
+        with self._keep_place(names):
+            for name in names:
+                self._build_channel_layers(self.views[name], show=False,
+                                           levels=[level])
+        if show:
+            self._show_channel_layers(names)
+
+    def _follow_xy_level(self):
+        """(0.24.0) Like XY: napari shows another level in XY (the zoom
+        changed): the XZ and YZ views follow. Only once XY has read (not
+        while an image opens: set_image places them itself)."""
+        if self.image is None or self.side_level != LIKE_XY:
+            return
+        level = self._levels_shown.get("XY")
+        if level is not None:
+            self._set_side_layers(level, show=True)
+
+    def _build_channel_layers(self, view: View, show: bool = True,
+                              levels: list[int] | None = None):
+        """(Re)create a view's channel layers at the current level choice
+        (or, 0.24.0, at the levels given).
 
         The layers are added hidden (a hidden layer loads no data) and shown
         afterwards if show is True. The new layers go in before the old ones
@@ -1830,7 +2215,7 @@ class OrthoViews:
         would then reset its slider).
         """
         old = list(view.channel_layers)
-        levels = self._levels_for(view)
+        levels = list(levels) if levels is not None else self._levels_for(view)
         first = self.image.levels[levels[0]]
         offset = self.region.translation(self.image, levels[0])
         index = [self.image.axis_names.index(a) for a in view.order]
@@ -1840,8 +2225,14 @@ class OrthoViews:
             data = [self._channel_array(level, k, view.order)
                     for level in levels]
             settings = {**self.display[k], "visible": False}
+            # rgb=False (0.24.0): never colours. Unasked, napari takes a
+            # last axis of 3 or 4 as RGB(A) when the others are 30 or more,
+            # e.g. YZ (z last) of a stack with 3 or 4 planes: the layer
+            # became 2D and opening the image failed (found by the visible
+            # check of 2026-12-03 on a 4-plane TIFF; 0.23.6 too).
             layer = Image(
                 data if multiscale else data[0], multiscale=multiscale,
+                rgb=False,
                 projection_mode=self.projection if multiscale else "none",
                 name=defang(f"{k}: {label}"),
                 scale=[first.scale[i] for i in index],
@@ -1956,6 +2347,10 @@ class OrthoViews:
         if self.preview:                 # its grid follows the level shown
             with self._display_only():
                 self._preview(view)
+        if view.name == "XY" and self.side_level == LIKE_XY:
+            # (0.24.0) XZ and YZ follow; later, as napari is still busy
+            # with this layer's event
+            QTimer.singleShot(0, self._follow_xy_level)
         if self.on_levels_shown is not None:
             self.on_levels_shown(dict(self._levels_shown))
 
@@ -2055,18 +2450,40 @@ class OrthoViews:
             self._set_cursor(dict(cursor))        # every slider back in place
 
     def set_2d_level(self, level: int | None, exact: bool):
-        """Choose the 2D views' resolution (see pyramid_levels).
+        """Choose the XY view's resolution (see pyramid_levels); with Like
+        XY (0.24.0) the XZ and YZ views follow.
 
         The views stay where they were (slice, zoom and pan). The new layers
         are shown only after that, so nothing is read at a wrong place.
         """
         self.level_2d, self.exact_2d = level, exact
-        with self._keep_place(VIEWS_2D):
-            for name in VIEWS_2D:
+        names, side = ["XY"], None
+        if self.side_level == LIKE_XY:
+            # the level XY will show at the zoom now (worked out before
+            # the layers are replaced; napari confirms it, see
+            # _follow_xy_level)
+            self._levels_shown.pop("XY", None)
+            side = self._xy_level()
+            names += [n for n in SIDE_VIEWS
+                      if self._built_levels(self.views[n]) != (side,)]
+        with self._keep_place(names):
+            for name in names:
+                self._build_channel_layers(
+                    self.views[name], show=False,
+                    levels=None if name == "XY" else [side])
+        self._show_channel_layers(names)
+
+    def set_side_level(self, level, exact: bool):
+        """(0.24.0, the user's wish) Choose the XZ and YZ views' resolution:
+        LIKE_XY (the level XY shows), None (from their zoom) or a level
+        (and coarser, or with exact only that one; see pyramid_levels)."""
+        self.side_level, self.side_exact = level, exact
+        if self.image is None:
+            return
+        with self._keep_place(SIDE_VIEWS):
+            for name in SIDE_VIEWS:
                 self._build_channel_layers(self.views[name], show=False)
-        for name in VIEWS_2D:
-            for k, layer in enumerate(self.views[name].channel_layers):
-                layer.visible = self.display[k]["visible"]
+        self._show_channel_layers(SIDE_VIEWS)
 
     # --- 3D view ------------------------------------------------------------------
 
@@ -2239,6 +2656,7 @@ class OrthoViews:
             for k, layer in enumerate(view.channel_layers):
                 masked = Image(
                     MaskedVolume(self._volume_caches[k], region, "masked"),
+                    rgb=False,                  # (never colours, see above)
                     name=f"{layer.name} (blacked out)",
                     scale=layer.scale, translate=layer.translate,
                     units=layer.units, axis_labels=layer.axis_labels,
@@ -2350,6 +2768,18 @@ class OrthoViews:
         if getattr(box, "track", None) and time is not None:
             return vc.ranges_at(box, time)
         return box.ranges
+
+    def shown_ranges(self, i: int) -> dict:
+        """(0.24.0) The ranges of box i's editable rectangle in the 2D
+        views: the box as cropped (its solid line), so that napari's
+        selection frame, handles and the box's name sit on that line (the
+        user's report: a "weird invisible shape" inside the region, where
+        voxels are coarse). As requested if the box is invalid. Edits are
+        turned back into requested ranges by edited_ranges."""
+        ranges = self.box_ranges
+        if i < len(ranges) and ranges[i] is not None:
+            return ranges[i]
+        return self.requested_ranges(i)
 
     def _follow_time(self):
         """After a change of the timepoint shown: regions that move over
@@ -2851,7 +3281,7 @@ class OrthoViews:
                 shapes, types = [], []
                 for i, key, points in plan:
                     if key == RECT:
-                        shapes.append(rectangle(self.requested_ranges(i),
+                        shapes.append(rectangle(self.shown_ranges(i),
                                                 view.plane))
                         types.append("rectangle")
                     else:
@@ -3177,6 +3607,199 @@ class OrthoViews:
         return float(self.image.levels[0].scale[
             self.image.axis_names.index(axis)])
 
+    # --- the selected box's edges in 2D (0.24.0, the user's wish) ------------
+    # As the 3D dots: a dot in the middle of each edge of the selected
+    # box's rectangle and a diamond in its centre. A press anywhere along an
+    # edge drags that edge, on a corner both of its edges, on the centre
+    # the box (in the view's two axes); Shift resizes around the centre,
+    # Ctrl rounds the values. With the Move view tool only (a press
+    # elsewhere pans), and not while seeds or gap lines are added.
+
+    def _handles_2d_shown(self, view: View) -> bool:
+        i = self.selected
+        return (self.image is not None and self.show_boxes
+                and view.shapes is not None and view.handles is not None
+                and str(view.shapes.mode) == "pan_zoom"
+                and not self.gap_mode and self.on_seed_click is None
+                and 0 <= i < min(len(self.box_ranges), len(self.boxes))
+                and self.box_ranges[i] is not None and self._box_drawn(i))
+
+    def _sync_all_handles_2d(self):
+        for name in VIEWS_2D:
+            view = getattr(self, "views", {}).get(name)
+            if view is not None:
+                self._sync_handles_2d(view)
+
+    def _sync_handles_2d(self, view: View):
+        """Put a 2D view's dots on the selected box as drawn (box_ranges;
+        while dragging, where the drag has it), HANDLE_PIXELS wide on
+        screen; hidden when not shown (_handles_2d_shown)."""
+        if view.handles is None:
+            return
+        if not self._handles_2d_shown(view):
+            if view.handles.visible:
+                set_visible(view.handles, False)
+            return
+        i = self.selected
+        points = box_handles.handle_points(self.box_ranges[i], view.plane)
+        data = np.array(list(points.values()))
+        size = HANDLE_PIXELS / self._zoom(view)
+        color = BOX_COLORS[i % len(BOX_COLORS)]
+        with self._display_only():
+            if not np.array_equal(view.handles.data, data):
+                view.handles.data = data
+            if view.handles.metadata.get("vc_colour") != color \
+                    or not np.allclose(view.handles.size, size):
+                # (points set anew get napari's default looks: all set)
+                view.handles.size = size
+                view.handles.face_color = [
+                    "white" if key == box_handles.CENTRE else color
+                    for key in points]
+                view.handles.symbol = [
+                    "diamond" if key == box_handles.CENTRE else "disc"
+                    for key in points]
+                view.handles.metadata["vc_colour"] = color
+            set_visible(view.handles, True)
+
+    def _edge_drag(self, view: View):
+        """The mouse handler of a 2D view that drags the selected box's
+        edges, corners or centre (see box_handles.pick_edges_2d and
+        drag_2d). A generator, as napari's drag handlers are (see
+        _handle_drag). The views follow the mouse at once (_show_dragged_2d);
+        the panel hears of the change on the release (one undo step)."""
+        def edge_drag(viewer, event):
+            modifiers = modifier_names(event.modifiers)
+            if (event.button != 1 or modifiers - {"Shift", "Control"}
+                    or len(event.position) < 2
+                    or not self._handles_2d_shown(view)):
+                return
+            plane = view.plane
+            i = self.selected
+            drawn = dict(self.box_ranges[i])
+            point = tuple(float(p) for p in event.position[-2:])
+            grab = box_handles.pick_edges_2d(drawn, plane, point,
+                                             self._zoom(view))
+            if grab is None:
+                return                       # a pan, as usual
+            pressed = dict(zip(plane, point))
+            source = (self._source_boxes[i] if i < len(self._source_boxes)
+                      else self.boxes[i])
+            held = vc.ranges_at(source, self.time_shown())
+            for axis in plane:              # an axis left out: the whole extent
+                held.setdefault(axis, self.extent(axis))
+            extents = {a: self.extent(a) for a in plane}
+            smallest = {a: self._voxel_size(a) for a in plane}
+            # Ctrl's round step: as in 3D, from the image's spatial sides
+            step = box_handles.snap_step(
+                {a: self.extent(a) for a in vc._spatial_axes(self.image)})
+            if grab != box_handles.CENTRE:
+                self._last_face = (i, *grab[0])          # for Up/Down in 3D
+            cam = camera(view.model)
+            locked = (cam.mouse_pan, cam.mouse_zoom)
+            cam.mouse_pan = cam.mouse_zoom = False   # no panning meanwhile
+            self._drag_2d = (view.name, i)
+            changed = None
+            try:
+                yield
+                while event.type == "mouse_move":
+                    if len(event.position) >= 2:
+                        here = dict(zip(plane, (float(p) for p in
+                                                event.position[-2:])))
+                        mods = modifier_names(event.modifiers)  # may change
+                        shown, new, shift = box_handles.drag_2d(
+                            drawn, held, grab, pressed, here, extents,
+                            smallest, symmetric="Shift" in mods,
+                            step=step if "Control" in mods else None)
+                        changed = (new, shift)
+                        self._show_dragged_2d(i, shown)
+                    yield
+            finally:
+                cam.mouse_pan, cam.mouse_zoom = locked
+                self._drag_2d = None
+                if changed is None or i >= len(self.box_ranges):
+                    if i < len(self.box_ranges):     # (pressed, not moved)
+                        self._show_dragged_2d(i, drawn)
+                else:
+                    new, shift = changed
+                    if shift is not None:
+                        # (the third axis stays: polygons keep their slice)
+                        shift = {a: shift.get(a, 0.0)
+                                 for a in vc._spatial_axes(self.image)}
+                    self._apply_handles(i, new, shift)
+        return edge_drag
+
+    def _show_dragged_2d(self, i: int, ranges: dict):
+        """While a 2D drag lasts: box i drawn at ranges in all views (its
+        lines and dots in 2D, its frame in 3D). The panel sets box_ranges
+        anew when it hears of the change (on the release)."""
+        self.box_ranges[i] = ranges
+        with self._display_only():
+            for name in VIEWS_2D:
+                self._sync_outlines(self.views[name])
+        if self.show_3d and i < len(self.views["3D"].box_layers):
+            self._show_dragged(self.views["3D"], i, ranges)
+
+    # The pointer over a 2D view with Move view: what a press would grab
+    # (a resize arrow on an edge or a corner, a cross of arrows on the
+    # centre). The view's vertical axis goes down the screen.
+    _EDGE_CURSORS = {
+        "vertical": Qt.CursorShape.SizeVerCursor,
+        "horizontal": Qt.CursorShape.SizeHorCursor,
+        "falling": Qt.CursorShape.SizeFDiagCursor,      # \ corners
+        "rising": Qt.CursorShape.SizeBDiagCursor,       # / corners
+        "centre": Qt.CursorShape.SizeAllCursor,
+    }
+
+    @staticmethod
+    def edge_cursor_kind(grab, plane) -> str | None:
+        """The pointer for what a press grabs (pick_edges_2d), as a name of
+        _EDGE_CURSORS: an edge of the vertical axis (a horizontal line)
+        resizes up and down; a corner whose two sides are both low or both
+        high lies on the falling diagonal (top left, bottom right)."""
+        if grab is None:
+            return None
+        if grab == box_handles.CENTRE:
+            return "centre"
+        if len(grab) == 1:
+            axis, _ = grab[0]
+            return "vertical" if axis == plane[0] else "horizontal"
+        sides = {axis: side for axis, side in grab}
+        return ("falling" if sides[plane[0]] == sides[plane[1]]
+                else "rising")
+
+    def _edge_hover(self, view: View):
+        """The mouse-move handler of a 2D view: the pointer's shape."""
+        def edge_hover(viewer, event):
+            if self._drag_2d is not None:
+                return                       # (it keeps its shape)
+            kind = None
+            # view.plane only once a region's edges can be grabbed: before
+            # an image is open a view has no axes yet (0.24.0.dev0 failed
+            # on every move over an empty window, the user, 2026-12-03)
+            if len(event.position) >= 2 and self._handles_2d_shown(view):
+                plane = view.plane
+                grab = box_handles.pick_edges_2d(
+                    self.box_ranges[self.selected], plane,
+                    tuple(float(p) for p in event.position[-2:]),
+                    self._zoom(view))
+                kind = self.edge_cursor_kind(grab, plane)
+            self._set_edge_cursor(view, kind)
+        return edge_hover
+
+    def _set_edge_cursor(self, view: View, kind: str | None):
+        """Show a resize pointer over a 2D view, or napari's own again.
+        Only a pointer this set is taken back (napari sets its own for
+        the drawing tools)."""
+        qt_viewer = self._qt_viewers.get(view.name)
+        if qt_viewer is None or self._edge_cursor.get(view.name) == kind:
+            return
+        native = qt_viewer.canvas.native
+        if kind is None:
+            native.unsetCursor()             # napari's arrow for Move view
+        else:
+            native.setCursor(self._EDGE_CURSORS[kind])
+        self._edge_cursor[view.name] = kind
+
     def _sync_outlines(self, view: View):
         """Draw the boxes in a 2D view.
 
@@ -3247,6 +3870,7 @@ class OrthoViews:
                 layer.edge_width = width          # in µm, like the data
                 set_visible(layer, visible)
         self._dash_zoom[view.name] = zoom
+        self._sync_handles_2d(view)                           # (0.24.0)
 
     def _crossing_marks(self, box: vc.CropBox, view: View,
                         zoom: float) -> tuple[np.ndarray, np.ndarray]:
@@ -3367,11 +3991,37 @@ class OrthoViews:
             callback = lambda: [self.on_box_added(r, plane, o)  # noqa: E731
                                 for r, o in new]
         elif event.action == ActionType.CHANGED:
-            changes = {boxes[i]: (*drawn(i, clip=not moves(boxes[i])),
-                                  keys[i])
-                       for i in event.data_indices
-                       if 0 <= i < min(len(data), len(boxes))}
-            callback = lambda: self.on_boxes_changed(changes, plane)  # noqa: E731
+            changes, rotated = {}, False
+            for i in event.data_indices:
+                if not 0 <= i < min(len(data), len(boxes)):
+                    continue
+                k, clip = boxes[i], not moves(boxes[i])
+                ranges, outline = drawn(i, clip=clip)
+                if keys[i] == RECT:
+                    # (0.24.0) a region's rectangle stays a rectangle: a
+                    # rotation, or a corner added or removed (napari then
+                    # makes it a polygon), is undone
+                    if len(data[i]) != 4 or not is_axis_aligned(data[i]):
+                        rotated = True
+                        continue
+                    # the rectangle shows the region as cropped: its edit
+                    # moves the requested edges (edited_ranges), and the
+                    # result is clipped to the image (a rounded edge may
+                    # lie just outside it)
+                    raw, _ = drawn(i, clip=False)
+                    ranges = edited_ranges(raw, self.shown_ranges(k),
+                                           self.requested_ranges(k))
+                    if clip:
+                        ranges = {a: (max(low, extents[a][0]),
+                                      min(high, extents[a][1]))
+                                  for a, (low, high) in ranges.items()}
+                changes[k] = (ranges, outline, keys[i])
+
+            def callback():
+                if changes:
+                    self.on_boxes_changed(changes, plane)
+                if rotated:                   # the rectangle as it was
+                    self._sync_shapes(view)
         elif event.action == ActionType.REMOVING:
             items = sorted((boxes[i], keys[i]) for i in event.data_indices
                            if 0 <= i < len(boxes))
@@ -3382,9 +4032,23 @@ class OrthoViews:
         QTimer.singleShot(0, callback)
 
     def _on_mode(self, view: View, event=None):
-        """Use the same drawing tool (rectangle, select, ...) in all views."""
+        """Use the same drawing tool (rectangle, select, ...) in all views.
+
+        (0.24.0) A tool Volume Cropper does not use (ellipse, line,
+        transform, ..., e.g. picked in napari's layer controls) is
+        switched back to the last one used. And napari's own key list
+        (set by napari just before this runs) is emptied: the tool's
+        (TOOL_HELP) is always at the right of the status bar.
+        """
+        mode = str(view.shapes.mode)
+        if mode not in TOOL_MODES:
+            # setting it emits this event again, with an allowed mode
+            view.shapes.mode = self._tool_mode
+            return
+        self._clear_napari_help(view)
         if self._syncing["mode"]:
             return
+        self._tool_mode = mode
         self._syncing["mode"] = True
         try:
             for name in VIEWS_2D:
@@ -3393,8 +4057,26 @@ class OrthoViews:
                     other.mode = view.shapes.mode
         finally:
             self._syncing["mode"] = False
+        # (0.24.0) the region's dots only with Move view; napari has just
+        # set the pointer's shape for the new tool (no resize arrow left)
+        self._edge_cursor = {}
+        self._sync_all_handles_2d()
         if self.on_tool_changed is not None:
             self.on_tool_changed(str(view.shapes.mode))
+
+    @staticmethod
+    def _clear_napari_help(view: View) -> None:
+        """Empty napari's key list for the "crop regions" layer.
+
+        napari copies the active layer's ``help`` into the viewer's
+        ``help`` whenever the mouse moves, and shows the XY viewer's in
+        the status bar (only where it shows no position). It listed keys
+        of tools Volume Cropper does not use; the tool's own list is in
+        ``keys_label`` (_setup_status_bar).
+        """
+        view.shapes.help = ""
+        if view.model.layers.selection.active is view.shapes:
+            view.model.help = ""
 
     # --- cursor, crosshairs and the J key -----------------------------------------
 
@@ -3558,6 +4240,7 @@ class OrthoViews:
         if not on:
             self._live_gap = None
             self.draw_gap_lines()
+        self._sync_all_handles_2d()      # (0.24.0) no region dots meanwhile
 
     def gap_on_slice(self, line: dict) -> bool:
         """Whether a gap line lies on the slice (and timepoint) shown."""
@@ -3879,6 +4562,18 @@ class OrthoViews:
                     self.on_seed_click(point, view.name)
             QTimer.singleShot(delay, fire)
         return seed_click
+
+    @property
+    def on_seed_click(self):
+        """While set (the Autocropper's Add seeds), a click in a 2D view
+        puts a seed (see __init__)."""
+        return self._on_seed_click
+
+    @on_seed_click.setter
+    def on_seed_click(self, handler):
+        self._on_seed_click = handler
+        # (0.24.0) a click is a seed then: no region dots meanwhile
+        self._sync_all_handles_2d()
 
     def _cancel_seed(self, viewer=None, event=None):
         """A double-click (napari zooms): the click before it is no seed."""

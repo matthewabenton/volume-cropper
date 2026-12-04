@@ -70,7 +70,7 @@ print("columns after drag:", o._grid.sizes(), "| panel scrolls sideways:",
 
 # Narrower right panel, and napari's left panels off.
 win.resizeDocks([w.dock], [220], crop_gui.Qt.Orientation.Horizontal)
-w.napari_panels_check.setChecked(False)
+w._show_napari_panels(False)
 pump(2)
 print("dock width now", w.dock.width(), "| left docks visible:",
       viewer.window._qt_viewer.dockLayerList.isVisible(),
@@ -96,7 +96,7 @@ print("3D off: rows", left.sizes(), right.sizes(), "| note visible",
 grab(viewer, "layout_4_3d_off")
 w.show_3d_check.setChecked(True)
 pump(3)
-w.napari_panels_check.setChecked(True)
+w._show_napari_panels(True)
 pump(1)
 print("done", flush=True)
 viewer.close()

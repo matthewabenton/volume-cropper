@@ -44,6 +44,7 @@ from volume_cropper import load_dialog  # noqa: E402
 from volume_cropper import ortho_views as ov  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from volume_cropper.load_dialog import LoadChoice  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 DEMO = Path(os.environ.get("VC_DEMO", str(Path(__file__).resolve().parents[2] / "volume_cropper_demo_data")))
 results, messages = [], []
@@ -194,16 +195,16 @@ viewer.screenshot(str(OUT / "seeds_fitted.png"), canvas_only=False)
 
 # the crop of object01: checked OK, zeros outside its outlines
 if new:
-    w.out_edit.setText(str(OUT / "crops"))
-    w.overwrite_check.setChecked(True)
+    w.output_folder = str(OUT / "crops")
+    OVERWRITE = True
     w._refresh(select=before)
-    w._crop(False)
+    w.crop("zarr", overwrite=OVERWRITE)
     end = time.time() + 120
     pump(0.5)
-    while time.time() < end and not w.crop_selected_button.isEnabled():
+    while time.time() < end and w._busy:
         pump(0.2)
     pump(0.5)
-    check("object01's crop is checked OK", "checked OK" in w.status.text(),
+    check("object01's crop is checked OK", (bool(w.last_results) and not any(r.problems for r in w.last_results)),
           w.status.text().replace("\n", " | ")[:160])
     crops = sorted((OUT / "crops").glob("*object01*.zarr"))
     if crops:

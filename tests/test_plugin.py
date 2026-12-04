@@ -16,9 +16,10 @@ windows are hidden (show=False). The tests check that:
   window as it was (its layers, napari's buttons); "Use this window…"
   turns the window into the tool; a closed window lets its image go; a
   window is not closed during a crop without asking;
-- the launchers keep their line endings (CRLF for .bat, LF for .sh) and
-  start the window from the user's folder, and only the plugin package is
-  installed (pyproject.toml).
+- the launchers keep their line endings (CRLF for .bat, LF for .sh),
+  start the window from the user's folder and only in the tool's own conda
+  environment (0.24.0), and only the plugin package is installed
+  (pyproject.toml).
 """
 
 import sys
@@ -26,6 +27,7 @@ from pathlib import Path
 
 import gc
 import os
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -160,7 +162,7 @@ def test_launchers_keep_their_line_endings():
         assert not bad, f"{name}: lines without CRLF: {bad[:5]}"
     # (bytes, not text: reading text turns CRLF into LF)
     text = (HERE / "volume_cropper.bat").read_bytes().decode("ascii")
-    for label in (":install", ":uninstall", ":napari", ":plugin_env"):
+    for label in (":install", ":uninstall", ":napari", ":activate"):
         assert f"\n{label}\r" in text, label
     assert '-e "%~dp0."' in text and "--no-build-isolation" in text
     raw = (HERE / "volume_cropper.sh").read_bytes()
@@ -217,6 +219,92 @@ def test_dropped_name_with_ampersand_runs_nothing():
             assert "got [img]" in run.stdout, run.stdout
             ran = "Microsoft Windows" in run.stdout
             assert ran == (name == "without"), (name, run.stdout)
+
+
+def _stand_in_conda(folder, envs):
+    """A stand-in conda for the launchers, in `folder` (they are pointed at
+    it with VOLUME_CROPPER_CONDA). "conda env list" lists base and `envs`;
+    "conda activate NAME" only prints "ACTIVATE NAME" and fails, so a
+    launcher stops right there and nothing is started. Both forms: the .bat
+    calls condabin/conda.bat, the .sh sources etc/profile.d/conda.sh."""
+    listing = ["# conda environments:", "#", f"{'base':<25}/stand-in"]
+    listing += [f"{name:<25}/stand-in/envs/{name}" for name in envs]
+    bat = (["@echo off", 'if "%1"=="env" (']
+           + [f"    echo {line}" for line in listing]
+           + ["    exit /b 0", ")", "echo ACTIVATE %2", "exit /b 1", ""])
+    (folder / "condabin").mkdir(parents=True)
+    (folder / "condabin" / "conda.bat").write_bytes(
+        "\r\n".join(bat).encode("ascii"))
+    quoted = " ".join(f"'{line}'" for line in listing)
+    sh = ["conda() {", '    if [ "$1" = env ]; then',
+          f"        printf '%s\\n' {quoted}", "        return 0", "    fi",
+          '    echo "ACTIVATE $2"', "    return 1", "}", ""]
+    (folder / "etc" / "profile.d").mkdir(parents=True)
+    (folder / "etc" / "profile.d" / "conda.sh").write_bytes(
+        "\n".join(sh).encode("ascii"))
+
+
+def _bash():
+    """A bash for the .sh: the system's on Mac and Linux; on Windows Git for
+    Windows' own (a "bash" on the PATH there may be WSL's, which does not
+    understand Windows paths). None if there is none."""
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    git = shutil.which("git")          # Git\cmd\ or Git\mingw64\bin\git.exe
+    for folder in Path(git).resolve().parents if git else ():
+        if (folder / "bin" / "bash.exe").exists():
+            return str(folder / "bin" / "bash.exe")
+    return None
+
+
+def _run_launcher(launcher, envs, chosen=None, args=()):
+    """Run volume_cropper.bat or .sh with the stand-in conda (environments
+    `envs`, VOLUME_CROPPER_ENV = `chosen`). Returns (its output, its exit
+    code)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        conda = Path(tmp) / "conda"
+        _stand_in_conda(conda, envs)
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("VOLUME_CROPPER_ENV", "VOLUME_CROPPER_CONDA")}
+        if chosen:
+            env["VOLUME_CROPPER_ENV"] = chosen
+        if launcher == "bat":
+            env["VOLUME_CROPPER_CONDA"] = str(conda)
+            command = ["cmd.exe", "/d", "/c", str(HERE / "volume_cropper.bat")]
+        else:
+            env["VOLUME_CROPPER_CONDA"] = conda.as_posix()
+            command = [_bash(), (HERE / "volume_cropper.sh").as_posix()]
+        # (no input: the .bat's "pause" returns at once)
+        run = subprocess.run(command + list(args), capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL, env=env,
+                             cwd=tmp, timeout=120)
+    return run.stdout + run.stderr, run.returncode
+
+
+@pytest.mark.parametrize("launcher", ["bat", "sh"])
+def test_launchers_use_only_the_tools_environment(launcher):
+    """(0.24.0) The launchers start the tool only in its own conda
+    environment, "volume_cropper", or in the one named in
+    VOLUME_CROPPER_ENV. Without either they stop and say how to create it.
+    Until 0.23.6 they then used "napari-env" instead, and a colleague's
+    window stopped there for want of matplotlib (2026-12-04). Run with a
+    stand-in conda (above), so no window opens."""
+    if launcher == "bat" and sys.platform != "win32":
+        pytest.skip("the .bat needs Windows")
+    if launcher == "sh" and _bash() is None:
+        pytest.skip("no bash here")
+    for args in ((), ("--install-plugin",)):
+        out, code = _run_launcher(launcher, ["napari-env"], args=args)
+        assert code == 1 and "ACTIVATE" not in out, out
+        assert 'environment "volume_cropper" was not found' in out, out
+        assert "conda env create -f" in out, out
+        assert "VOLUME_CROPPER_ENV" in out, out
+    # found: activated (the stand-in's activate then fails, as meant)
+    out, code = _run_launcher(launcher, ["napari-env", "volume_cropper"])
+    assert "ACTIVATE volume_cropper" in out and code == 1, out
+    # another environment only when it is named
+    out, code = _run_launcher(launcher, ["napari-env"], chosen="napari-env")
+    assert "ACTIVATE napari-env" in out, out
 
 
 def test_layers_as_channels_of_one_image():

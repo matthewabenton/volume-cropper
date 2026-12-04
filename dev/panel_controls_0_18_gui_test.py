@@ -54,8 +54,7 @@ pump(3.0)
 qt_viewer = viewer.window._qt_viewer
 check("napari's layer panels are hidden at first",
       not qt_viewer.dockLayerList.isVisible()
-      and not qt_viewer.dockLayerControls.isVisible()
-      and not w.napari_panels_check.isChecked())
+      and not qt_viewer.dockLayerControls.isVisible())
 check("the Channels list has a row per channel",
       w.channels.list.count() == 3 and w.channels.isVisible())
 # a click on a row chooses the channel for Levels

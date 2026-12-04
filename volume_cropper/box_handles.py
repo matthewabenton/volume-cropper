@@ -1,5 +1,5 @@
-"""Handles to change a crop region in the 3D view (0.18.0): the geometry,
-no window needed.
+"""Handles to change a crop region in the 3D view (0.18.0) and in the 2D
+views (0.24.0, see pick_edges_2d): the geometry, no window needed.
 
 The user asked on 2026-11-12 for a way to change a crop region in the 3D
 view, and chose a dot in the middle of each face plus one in the centre.
@@ -26,6 +26,7 @@ CENTRE = "centre"
 GRAB_PIXELS = 12        # a press this close to a dot (on screen) drags it
 PARALLEL = 0.05         # |sin| of the angle between axis and line of sight
                         # below which a face can't follow the mouse
+EDGE_PIXELS = 8         # (2D, 0.24.0) a press this close to an edge grabs it
 
 
 def handle_points(ranges: dict, axes) -> dict:
@@ -225,6 +226,87 @@ def shifted_outlines(outlines: dict, shift: dict, spatial) -> dict:
             moved[plane][new_key] = [(float(p) + sa, float(q) + sb)
                                      for p, q in points]
     return moved
+
+
+# --- the 2D views (0.24.0, the user's wish) ---------------------------------
+# The user asked on 2026-12-03 for the 3D dots' editing in the 2D views too,
+# and chose: a press anywhere along an edge of the selected region's
+# rectangle grabs that edge, a corner both of its edges, the centre's dot
+# moves the region; with the Move view tool only. In 2D the mouse gives a
+# point in the view's plane directly, so no rays are needed.
+
+def pick_edges_2d(ranges: dict, plane, point, zoom: float,
+                  edge_pixels: float = EDGE_PIXELS,
+                  grab_pixels: float = GRAB_PIXELS):
+    """What a press grabs of a region's rectangle in a 2D view.
+
+    plane: the view's two axes (vertical, horizontal); point: the press
+    there (µm, in that order); zoom: screen pixels per µm. Returns CENTRE
+    (within grab_pixels of the centre's dot), a tuple of the (axis, side)
+    edges grabbed, nearest first (one edge anywhere along its length, or
+    a corner's two, each within edge_pixels), or None. The nearest wins;
+    on a tie the centre (as in 3D)."""
+    p = dict(zip(plane, (float(point[0]), float(point[1]))))
+    centre = {a: (ranges[a][0] + ranges[a][1]) / 2 for a in plane}
+    to_centre = zoom * float(np.hypot(*(p[a] - centre[a] for a in plane)))
+    reach = edge_pixels / zoom              # µm
+    edges = []
+    for axis, other in (plane, plane[::-1]):
+        low, high = ranges[other]
+        if not low - reach <= p[other] <= high + reach:
+            continue                         # beside the edge, not on it
+        distances = [zoom * abs(p[axis] - ranges[axis][side])
+                     for side in (0, 1)]
+        side = int(distances[1] < distances[0])
+        if distances[side] <= edge_pixels:
+            edges.append((distances[side], (axis, side)))
+    nearest = min((d for d, _ in edges), default=None)
+    if to_centre <= grab_pixels and (nearest is None or to_centre <= nearest):
+        return CENTRE
+    if not edges:
+        return None
+    return tuple(key for _, key in sorted(edges))
+
+
+def drag_2d(drawn: dict, held: dict, grab, pressed, point, extents: dict,
+            smallest: dict, symmetric: bool = False,
+            step: float | None = None) -> tuple:
+    """Where a drag in a 2D view takes a region: (shown, changed, shift).
+
+    drawn: the region as drawn (as cropped); held: its ranges as the
+    panel holds them (they may differ, e.g. snapped to voxels or fitted
+    to polygons); grab: pick_edges_2d's answer; pressed, point: {axis: µm}
+    of the press and of the mouse now, on the view's two axes; extents and
+    smallest (e.g. one voxel): {axis: ...} for those axes.
+    - Edges: each grabbed edge moves as far as the mouse did (from where
+      it is drawn), rounded to step if given (Ctrl), the opposite edge as
+      far the other way if symmetric (Shift). shown: drawn with the edges
+      moved; changed: {axis: new range} from held (the edges not dragged
+      keep their values exactly); shift: None.
+    - CENTRE: the region moves by the mouse's move (rounded to step),
+      within the extents. shown: drawn moved; changed: held moved by the
+      same amount on both axes; shift: {axis: µm} (its polygons move with
+      it)."""
+    move = {a: float(point[a]) - float(pressed[a]) for a in pressed}
+    if grab == CENTRE:
+        if step is not None:
+            move = {a: snapped(m, step) for a, m in move.items()}
+        shown = move_region(drawn, move, extents)
+        shift = {a: shown[a][0] - drawn[a][0] for a in move}
+        changed = {a: (held[a][0] + shift[a], held[a][1] + shift[a])
+                   for a in move}
+        return shown, changed, shift
+    resize = resize_symmetric if symmetric else move_face
+    shown, changed = dict(drawn), {}
+    for axis, side in grab:
+        value = drawn[axis][side] + move[axis]
+        if step is not None:
+            value = snapped(value, step)
+        shown = resize(shown, axis, side, value, extents[axis],
+                       smallest[axis])
+        changed[axis] = resize(held, axis, side, value, extents[axis],
+                               smallest[axis])[axis]
+    return shown, changed, None
 
 
 def _unit(vector) -> np.ndarray:

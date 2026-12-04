@@ -84,16 +84,19 @@ class LoadDialog(QDialog):
     screen (OrthoViews.canvas_sizes), for the estimate. box_ranges: the
     selected region as it will be cropped, for the "Selected region"
     button
-    (None: no button).
+    (None: no button). side_level: (0.24.0) the XZ and YZ views'
+    resolution as they will start (ortho_views.LIKE_XY, None for Auto, or
+    a level), for the estimate; the dialog chooses only XY's.
     """
 
     def __init__(self, image: vc.OmeZarrImage, choice: LoadChoice,
                  canvas_sizes: dict, box_ranges: dict | None = None,
-                 parent=None):
+                 parent=None, side_level=ov.LIKE_XY):
         super().__init__(parent)
         self.image = image
         self.canvas_sizes = canvas_sizes
         self.box_ranges = box_ranges
+        self.side_level = side_level
         self.region: ov.LoadedRegion | None = None
         self.setWindowTitle(f"What to load – {image.path.name}")
         layout = QVBoxLayout(self)
@@ -156,11 +159,11 @@ class LoadDialog(QDialog):
         self.level_combo.setCurrentIndex(
             0 if choice.level_2d is None else choice.level_2d + 1)
         self.level_combo.setToolTip(
-            "Auto: napari reads the level that suits the zoom. A level here "
-            "is the finest it may read: less detail when zoomed in, but "
-            "less to read.")
+            "Auto: napari reads the level that suits the zoom; a level here "
+            "is the finest it may read. XZ and YZ: see XZ/YZ resolution "
+            "(View part).")
         self.level_combo.currentIndexChanged.connect(self._update)
-        grid.addWidget(QLabel("2D views"), 0, 0)
+        grid.addWidget(QLabel("XY resolution"), 0, 0)
         grid.addWidget(self.level_combo, 0, 1)
         self.view_3d_combo = QComboBox()
         self.view_3d_combo.setToolTip(
@@ -176,10 +179,9 @@ class LoadDialog(QDialog):
 
         self.estimate = _label("")
         self.estimate.setToolTip(
-            "Data that opening reads for the views fitted to the window, "
-            "before compression (the files are smaller). Zooming in or "
-            "moving the cursor reads more. Over a slow network every "
-            "megabyte counts.")
+            "Data that opening reads for the views fitted to the window "
+            "(before compression). Zooming in or moving the cursor reads "
+            "more.")
         layout.addWidget(self.estimate)
         layout.addWidget(_label(
             "Crops are always cut from the whole image: a crop region can "
@@ -332,7 +334,7 @@ class LoadDialog(QDialog):
         n = ov.open_read_bytes(
             self.image, self.region, self._n_channels(), self.canvas_sizes,
             level_2d=choice.level_2d, show_3d=choice.show_3d,
-            level_3d=choice.level_3d)
+            level_3d=choice.level_3d, side_level=self.side_level)
         self.estimate.setText(
             f"<b>Opening reads about {vc.format_bytes(n)}</b> (before "
             "compression).")

@@ -38,6 +38,7 @@ from volume_cropper import load_dialog  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from test_formats import _bioformats2raw  # noqa: E402
 from test_volume_cropper import make_test_image  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 DEMO = TOOL.parent / "volume_cropper_demo_data" / "embryo_tissue_demo.zarr"
 OUT = Path(sys.argv[1])
@@ -61,7 +62,7 @@ def check(name, ok, detail=""):
 def wait_for_crop(w, seconds=120):
     end = time.time() + seconds
     pump(0.5)
-    while time.time() < end and not w.crop_selected_button.isEnabled():
+    while time.time() < end and w._busy:
         pump(0.2)
     pump(0.5)
 
@@ -104,32 +105,31 @@ box = vc.CropBox("middle", {"z": (z0 + 0.3 * (z1 - z0), z0 + 0.6 * (z1 - z0)),
                             "y": (60.0, 160.0), "x": (60.0, 160.0)})
 w.boxes = [box]
 w._refresh(select=0)
-w.out_edit.setText(str(OUT / "crops"))
+w.output_folder = str(OUT / "crops")
 pump(1)
-check("output field says the crops are .ozx files",
-      ".ozx files" in w.out_edit.placeholderText(),
-      w.out_edit.placeholderText())
+check("the OME-Zarr crop button says the crops are .ozx files",
+      "(.ozx)" in w.zarr_button.toolTip(), w.zarr_button.toolTip())
 viewer.screenshot(str(OUT / "zipped_window.png"), canvas_only=False)
-w._crop(False)
+w.crop("zarr", overwrite=OVERWRITE)
 wait_for_crop(w)
 crop = OUT / "crops" / "embryo_tissue_demo_middle.ozx"
 check("ozx crop: packing step shown, checked OK, file there",
-      crop.is_file() and "checked OK" in w.status.text()
+      crop.is_file() and (bool(w.last_results) and not any(r.problems for r in w.last_results))
       and any("packing it into one zip file" in t for t in progress),
       w.status.text().replace("\n", " | ")[:200])
 
 # --- 2. Open last crop; Overwrite while it is open there ----------------------------------
 before = set(QApplication.topLevelWidgets())
-w._last_output = crop
-w._open_last_crop()
+# (0.24.0: no "Open last crop" button; this is what it did)
+crop_gui.open_window(crop, out_dir=w.output_folder, ask=True)
 pump(5)
 windows = [x for x in QApplication.topLevelWidgets() if x not in before
            and x.isVisible()]
 check("Open last crop: the .ozx opens in a new window", len(windows) >= 1)
 stamp = crop.stat().st_mtime
-w.overwrite_check.setChecked(True)
+OVERWRITE = True
 messages.clear()
-w._crop(False)
+w.crop("zarr", overwrite=OVERWRITE)
 wait_for_crop(w)
 text = w.status.text() + " " + " ".join(str(m) for m in messages)
 check("Overwrite while open elsewhere: clear message, old file kept",
@@ -139,12 +139,12 @@ check("Overwrite while open elsewhere: clear message, old file kept",
 for window in windows:
     window.close()
 pump(4)
-w._crop(False)
+w.crop("zarr", overwrite=OVERWRITE)
 wait_for_crop(w)
 check("after closing that window, Overwrite works",
-      "checked OK" in w.status.text() and crop.stat().st_mtime != stamp,
+      (bool(w.last_results) and not any(r.problems for r in w.last_results)) and crop.stat().st_mtime != stamp,
       w.status.text().replace("\n", " | ")[:160])
-w.overwrite_check.setChecked(False)
+OVERWRITE = False
 
 # --- 3. OME-Zarr 0.6 ---------------------------------------------------------------------
 w.open_image(v06)
@@ -156,11 +156,11 @@ check("0.6 opens: summary says OME-Zarr 0.6",
 w.boxes = [vc.CropBox("cell", {"z": (20.0, 50.0), "y": (8.0, 24.0),
                                "x": (6.0, 20.0)})]
 w._refresh(select=0)
-w._crop(False)
+w.crop("zarr", overwrite=OVERWRITE)
 wait_for_crop(w)
 out06 = OUT / "crops" / "test06_cell.zarr"
 check("0.6 crop checked OK and stays 0.6",
-      "checked OK" in w.status.text()
+      (bool(w.last_results) and not any(r.problems for r in w.last_results))
       and vc.open_image(out06).ome_version == "0.6",
       w.status.text().replace("\n", " | ")[:160])
 
@@ -182,11 +182,11 @@ check("collection: asked which of 2 images; title names image 1",
 w.boxes = [vc.CropBox("b", {"z": w.image.extent("z"), "y": (2.0, 6.0),
                             "x": (1.0, 5.0)})]
 w._refresh(select=0)
-w._crop(False)
+w.crop("zarr", overwrite=OVERWRITE)
 wait_for_crop(w)
 check("collection crop: plate_1_b.ozx, checked OK",
       (OUT / "crops" / "plate_1_b.ozx").is_file()
-      and "checked OK" in w.status.text(),
+      and (bool(w.last_results) and not any(r.problems for r in w.last_results)),
       w.status.text().replace("\n", " | ")[:160])
 
 print(f"\n{sum(results)} of {len(results)} checks passed.")

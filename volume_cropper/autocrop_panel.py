@@ -66,8 +66,8 @@ class ObjectFinder(QGroupBox):
         self.setChecked(False)          # off at first: controls greyed out
         self.toggled.connect(self._group_toggled)
         self.setToolTip(
-            "Experimental (0.14.0): fit a crop region to one bright object, "
-            "e.g. a single embryo, in 3D and over time. Tick to use it.")
+            "Experimental: fit a crop region to one bright object (e.g. a "
+            "single embryo), in 3D and over time. Tick to use it.")
         # What Undo fit undoes: for each region of the last fit,
         # (("changed", region, its ranges, its outlines) or ("added",
         # region), the region as it was right after the fit)
@@ -100,15 +100,9 @@ class ObjectFinder(QGroupBox):
         row = QHBoxLayout()
         self.own_check = QCheckBox("Own threshold")
         self.own_check.setToolTip(
-            "Off (default): each search chooses its threshold itself (the "
-            "method above; with a seed, the seed's own).\nOn: Fit, Fit all "
-            "regions and Fit to seeds all use this value, at every "
-            "timepoint: e.g. high for the bright part of an object, lower "
-            "for all of it. It starts at the automatic value. The 2D views "
-            "outline what lies above it on the slice shown (dotted orange; "
-            "with a projection, anywhere in it), from the coarse level the "
-            "search reads, smoothed as the search sees it. Dim parts too "
-            "is off meanwhile (growing would undo the threshold).")
+            "On: all three fits use this threshold, and the 2D views outline "
+            "what lies above it (dotted orange). Off: each search chooses "
+            "its own threshold.")
         self.own_check.toggled.connect(self._own_toggled)
         row.addWidget(self.own_check)
         self.own_slider = QSlider(Qt.Orientation.Horizontal)
@@ -151,13 +145,9 @@ class ObjectFinder(QGroupBox):
         self.grow_check = QCheckBox("Dim parts too")
         self.grow_check.setChecked(True)
         self.grow_check.setToolTip(
-            "On: the object reaches down to just above the background, so "
-            "that its dim parts are in the region too (e.g. the far side "
-            "when the light fades with depth). Best for an object on a dark "
-            "background. Off: only what the threshold finds; use it when "
-            "the object touches other bright structures (e.g. tissue), "
-            "which would otherwise be taken in, and check that the region "
-            "holds all of the object.")
+            "On: the region reaches down to just above the background, to "
+            "take in the object's dim parts. Turn it off when the object "
+            "touches other bright structures (e.g. tissue).")
         layout.addWidget(self.grow_check)
         row = QHBoxLayout()
         row.addWidget(QLabel("Margin"))
@@ -174,23 +164,17 @@ class ObjectFinder(QGroupBox):
         self.moving_check = QCheckBox("Moving region (follows the object)")
         self.moving_check.setChecked(True)
         self.moving_check.setToolTip(
-            "Time-lapses: the region moves with the object, one size at all "
-            "timepoints (the object's largest extent plus the margin), and "
-            "is cropped into one time-lapse in which the object stays in "
-            "place; where each timepoint was taken from is saved with the "
-            "crop. Off: one fixed region that holds the object at all "
-            "timepoints (larger if the object drifts or grows).")
+            "Time-lapses: the region moves with the object and is cropped "
+            "into a time-lapse in which the object stays in place. Off: one "
+            "fixed region that holds the object at all timepoints.")
         self.moving_check.toggled.connect(self._enable_moving)
         layout.addWidget(self.moving_check)
         row = QHBoxLayout()
         self.outline_check = QCheckBox("Outline")
         self.outline_check.setToolTip(
-            "Also give the fitted region the object's outline (over all its "
-            "timepoints, plus the margin) as polygons: voxels outside them "
-            "are 0 in the crop, as with drawn polygons, and they can be "
-            "edited like those. Replaces the region's polygons (Undo fit "
-            "gives them back). With Moving region: silhouettes for each "
-            "timepoint, of the object as it is then (slower on large data).")
+            "Also give the fitted region the object's outline as polygons "
+            "(voxels outside are 0 in the crop). Replaces the region's "
+            "polygons; Undo fit gives them back.")
         self.outline_check.toggled.connect(self._enable_moving)
         row.addWidget(self.outline_check)
         # (0.18.0, the user's wish) silhouettes, or polygons slice by slice
@@ -199,16 +183,9 @@ class ObjectFinder(QGroupBox):
                                         "silhouettes")
         self.outline_kind_combo.addItem("per slice (XY)", "slices")
         self.outline_kind_combo.setToolTip(
-            "Silhouettes: the object's outline seen in XY, XZ and YZ, each "
-            "through the region's depth (three polygons, quick to edit); "
-            "the crop is a block carved from three sides, which for objects "
-            "touching at an angle can hold corners of the neighbour.\nPer "
-            "slice: its outline on up to 40 XY slices (interpolated between "
-            "them), so the crop follows the object slice by slice.\nThe "
-            "parts of an object split between seeds always get outlines "
-            "per slice, whose margin stops halfway to the other part (so "
-            "they do not overlap). Fixed regions only: a moving region gets "
-            "silhouettes at each timepoint.")
+            "Silhouettes: three polygons (XY, XZ, YZ) through the region's "
+            "depth, quick to edit.\nPer slice: outlines on up to 40 XY "
+            "slices, so the crop follows the object closely.")
         self.outline_kind_combo.currentIndexChanged.connect(
             self._enable_moving)
         row.addWidget(self.outline_kind_combo, 1)
@@ -230,37 +207,24 @@ class ObjectFinder(QGroupBox):
         for mode in ac.SEED_MODES:
             self.seed_mode_combo.addItem(ac.SEED_MODE_NAMES[mode], mode)
         self.seed_mode_combo.setToolTip(
-            "Which threshold Fit to seeds uses for each seed's object. The "
-            "search tries thresholds from the brightness at the seed down to "
-            "just above the background, and looks where the object's size "
-            "hardly changes (a stable part):\nmost stable part (default, as "
-            "before): where it changes least;\nbrightest stable part: the "
-            "first such place from the top, e.g. a bright core;\nwhole "
-            "object: the last one before the object joins too much of the "
-            "image, e.g. an embryo with its fainter parts.\nNot used while "
-            "Own threshold is on.")
+            "Which threshold Fit to seeds uses for each seed's object: where "
+            "its size is most stable, the brightest stable part (e.g. a "
+            "bright core) or the whole object. Not used with Own threshold.")
         row.addWidget(self.seed_mode_combo, 1)
         layout.addLayout(row)
         row = QHBoxLayout()
         self.seed_button = QPushButton("Add seeds")
         self.seed_button.setCheckable(True)
         self.seed_button.setToolTip(
-            "While on: click on an object in a 2D view (XY, XZ or YZ) to put "
-            "a seed (yellow cross) there, at the slice and timepoint shown; "
-            "click on a seed to remove it. Dragging still pans. Then Fit to "
-            "seeds: one region per seed.")
+            "While on: click an object in a 2D view to put a seed there "
+            "(yellow cross); click a seed to remove it. Then Fit to seeds "
+            "gives one region per seed.")
         self.seed_button.toggled.connect(self._seed_mode)
         row.addWidget(self.seed_button)
         self.fit_seeds_button = QPushButton("Fit to seeds")
         self.fit_seeds_button.setToolTip(
-            "One new region per seed, in the loaded part of the image: the "
-            "object under the seed (or right next to it) at the seed's "
-            "timepoint, followed through time. Each seed's object gets its "
-            "own threshold (also a dim one). Objects close together get a "
-            "region each as long as a threshold separates them (the window "
-            "says when none does: then draw a rough region around each and "
-            "use Fit all regions); seeds on the same object give one "
-            "region.")
+            "One new region per seed: the object under the seed, with a "
+            "threshold of its own, followed through time.")
         self.fit_seeds_button.clicked.connect(self.fit_to_seeds)
         row.addWidget(self.fit_seeds_button)
         self.clear_seeds_button = QPushButton("Clear seeds")
@@ -274,34 +238,24 @@ class ObjectFinder(QGroupBox):
         self.split_check = QCheckBox("Split an object between its seeds")
         self.split_check.setChecked(True)
         self.split_check.setToolTip(
-            "On: when two or more seeds land on one object (objects that "
-            "touch, which no threshold separates), Fit to seeds splits it "
-            "between them in 3D: each seed's part grows from it until it "
-            "meets another's, where the image is dimmest between them and "
-            "where the object narrows; gap lines are walls in between. So "
-            "put one seed on each object (two seeds on one object split "
-            "it).\nOff: seeds on one object give one region, as before.")
+            "On: seeds on one object (touching objects that no threshold "
+            "separates) split it between them in 3D, where the image is "
+            "dimmest and at gap lines. Off: they give one region.")
         layout.addWidget(self.split_check)
         row = QHBoxLayout()
         self.gap_button = QPushButton("Paint gap")
         self.gap_button.setCheckable(True)
         self.gap_button.setToolTip(
-            "While on: hold the mouse button and draw in a 2D view along the "
-            "gap between two touching objects, on the slice shown (white "
-            "dash-dot lines; dragging no longer pans, scrolling still "
-            "zooms). Draw on a few slices where the gap is unclear, not on "
-            "every one: between the lines the image decides. Click on a "
-            "line to remove it. Used by Fit to seeds when it splits an "
-            "object between its seeds.")
+            "While on: draw in a 2D view along the gap between two touching "
+            "objects (white dash-dot lines); click a line to remove it. Fit "
+            "to seeds splits objects along these lines.")
         self.gap_button.toggled.connect(self._gap_mode)
         row.addWidget(self.gap_button)
         self.recompute_button = QPushButton("Recompute split")
         self.recompute_button.setToolTip(
-            "Split again, with the gap lines as they are now, the objects of "
-            "the last Fit to seeds that a gap line crosses: their regions "
-            "get their new ranges and outlines in place (Undo fit gives "
-            "them back). Quick: each seed's object is not searched again. "
-            "After changing the seeds, use Fit to seeds.")
+            "Split the objects of the last Fit to seeds again, with the gap "
+            "lines as they are now (quick: no new search). After changing "
+            "the seeds, use Fit to seeds.")
         self.recompute_button.clicked.connect(self.recompute_split)
         self.recompute_button.setEnabled(False)
         row.addWidget(self.recompute_button)
@@ -355,10 +309,9 @@ class ObjectFinder(QGroupBox):
         row = QHBoxLayout()
         self.fit_button = QPushButton("Fit region to object")
         self.fit_button.setToolTip(
-            "With a region selected: search inside it and shrink it to the "
-            "object (plus the margin; never larger than it was). With none "
-            "selected: search the loaded image and add a new region around "
-            "the object.")
+            "With a region selected: shrink it to the object inside, plus "
+            "the margin. With none selected: add a new region around the "
+            "object in the loaded image.")
         self.fit_button.clicked.connect(self.fit)
         row.addWidget(self.fit_button)
         self.fit_all_button = QPushButton("Fit all regions")

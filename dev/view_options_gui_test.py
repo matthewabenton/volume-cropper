@@ -26,6 +26,7 @@ from volume_cropper import crop_gui  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from volume_cropper.load_dialog import LoadChoice  # noqa: E402
 from test_volume_cropper import make_test_image  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -147,17 +148,17 @@ check("crop boxes back", ortho.views["XY"].shapes.visible
 texts, values = [], []
 w.progress_signal.connect(lambda d, t, s: texts.append(w.status.text()))
 w.keep_position_check.setChecked(False)
-w.out_edit.setText(str(OUT / "crops"))
-w.overwrite_check.setChecked(True)
-w._crop(False)
+w.output_folder = str(OUT / "crops")
+OVERWRITE = True
+w.crop("zarr", overwrite=OVERWRITE)
 pump(0.5)
-while not w.crop_selected_button.isEnabled():
+while w._busy:
     pump(0.2)
 check("crop verified", "verified OK" in w.status.text(), w.status.text())
 check("progress reached 100 %", w.progress_bar.value() == 1000)
 print("   progress texts:", texts[:1], "...", texts[-1:], flush=True)
 check("progress in bytes written", any("written" in t for t in texts))
-out = vc.open_image(w._last_output)
+out = vc.open_image(w.last_results[-1].path)
 check("Keep position off: crop starts at 0",
       out.levels[0].translation == [0.0, 0.0, 0.0, 0.0],
       str(out.levels[0].translation))

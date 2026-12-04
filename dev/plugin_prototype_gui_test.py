@@ -129,18 +129,18 @@ ranges = {a: image.extent(a) for a in image.range_axes}
 ranges.update(z=(20.0, 80.0), y=(20.0, 80.0), x=(30.0, 100.0))
 w.boxes = [vc.CropBox("blob", ranges, channels=[0, 2])]
 w._refresh(select=0)
-w.out_edit.setText(str(OUT / "crops"))
-w.compress_check.setChecked(True)
+w.output_folder = str(OUT / "crops")
 pump(1)
 viewer.screenshot(str(OUT / "plugin_window.png"), canvas_only=False)
-w._crop(False)
+# (0.24.0) layers crop to TIFFs; channels and zstd as in the window
+w.crop("tiff", compress=True, channels=[0, 2])
 end = time.time() + 60
 pump(0.5)
-while time.time() < end and not w.crop_selected_button.isEnabled():
+while time.time() < end and w._busy:
     pump(0.2)
 pump(0.5)
 out = OUT / "crops" / "nuclei_blob.ome.tif"
-ok = out.exists() and "checked OK" in w.status.text()
+ok = out.exists() and (bool(w.last_results) and not any(r.problems for r in w.last_results))
 if out.exists():
     with tifffile.TiffFile(out) as tif:
         pixels = tifffile.xml2dict(tif.ome_metadata)["OME"]["Image"]["Pixels"]
@@ -157,7 +157,7 @@ if TIFF is not None and TIFF.exists():
     w.open_image(TIFF, file_choice=fi.FileChoice())
     pump(3)
     check("a TIFF file opens in the plugin", w.image is not None
-          and w.image.path == TIFF, w.read_info.text())
+          and w.image.path == TIFF)
 
 # --- File > IO Utilities > Open Volume Cropper in a new window ---------------------------------
 before = len(crop_gui._WINDOWS)

@@ -54,7 +54,7 @@ else:
     predicted = ov.fitted_levels(image, region, sizes)
     measure(f"open ({mode}, channel 0, 3D off)", lambda: w.open_image(path, choice=choice))
     print(f"        estimate {est / 1e6:.0f} MB uncompressed; levels predicted {predicted}, shown {w.ortho._levels_shown}", flush=True)
-    print("        ", w.image_info.text().split("\n")[-1], "|", w.read_info.text(), flush=True)
+    print("        ", w.image_info.text().split("\n")[-1], flush=True)
 o = w.ortho
 y, x = o.cursor["y"], o.cursor["x"]
 measure("cursor moved 100 µm (XZ and YZ reload)", lambda: o._set_cursor({"y": y + 100, "x": x + 100}))

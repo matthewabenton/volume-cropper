@@ -6,14 +6,18 @@ Run with ``python -m pytest tests/test_settings.py`` (or this file alone; both u
 a settings file of their own, never the user's). They check that:
 - settings are saved and read back (unknown keys and broken files give the
   defaults), and a new window starts with them (parts open or closed,
-  Compress TIFFs, Link zoom/pan, napari's panels);
+  Compress TIFFs, Link zoom/pan, napari's panels, the Ranges part hidden);
+- (0.24.0) the Settings dialog has tabs, the memory cache with its "used"
+  figure and Clear cache; OK applies Link zoom/pan, napari's panels and
+  the Ranges part to every open window at once;
 - opening or closing a part is remembered for the next window;
 - napari's layer list hides the views' own layers (region lines,
   crosshair, preview, shading) but lists the channels and "crop regions";
   with the setting, it lists them all;
 - the polygons part shows only for a region with polygons; the region list
-  grows with its regions (2 to 6 rows); the channel boxes and Save regions
-  are in the Output part; the Settings dialog gives back what was chosen.
+  grows with its regions (2 to 6 rows); (0.24.0) Save regions is next to
+  Load regions and the Output part has the two crop buttons; the Settings
+  dialog gives back what was chosen (also the Crop windows tab).
 """
 
 from pathlib import Path
@@ -89,9 +93,13 @@ def test_new_window_starts_with_the_settings(tool_window, qtbot):
             assert not panel.sections["view"].is_open()
             assert panel.sections["find"].is_open()
             assert panel.sections["output"].is_open()
-            assert panel.compress_check.isChecked()
-            assert not panel.link_check.isChecked()
-            assert panel.napari_panels_check.isChecked()
+            # (0.24.0) Compress TIFFs: read by the TIFF crop window when
+            # it opens (test_crop_windows.py)
+            assert panel._settings["compress_tiffs"] is True
+            assert not panel.ortho.link_cameras
+            assert not viewer.window._qt_viewer.dockLayerList.isHidden()
+            # (0.24.0) the Ranges part is hidden unless switched on
+            assert panel.sections["ranges"].isHidden()
             # opening a part is remembered for the next window
             panel.sections["view"].header.click()
             assert settings.load()["sections"]["view"] is True
@@ -182,7 +190,8 @@ def test_opening_starts_with_the_settings_and_may_skip_the_dialog(tool_window, q
         settings.update(opening={"level_2d": "size",
                                  "voxel_2d": sizes[1] * 1.01,
                                  "view_3d": "auto", "voxel_3d": 8.0,
-                                 "channels": "first", "ask": False})
+                                 "channels": "first", "ask": False,
+                                 "side_2d": "auto"})
         viewer, panel = tool_window()
         saved = crop_gui.LoadDialog.exec
         shown = []
@@ -199,6 +208,11 @@ def test_opening_starts_with_the_settings_and_may_skip_the_dialog(tool_window, q
             visible = [k for k, d in enumerate(panel.ortho.display)
                        if d["visible"]]
             assert visible == [0]
+            # (0.24.0) XZ and YZ start as set: Auto, all levels
+            assert panel.ortho.side_level is None
+            assert panel.side_combo.currentIndex() == 1
+            layer = panel.ortho.views["XZ"].channel_layers[0]
+            assert layer.vc_levels == tuple(range(panel.ortho.region.n_levels))
             # Ask on: the dialog asks (Cancel keeps the image open)
             settings.update(opening={"ask": True})
             panel._settings = settings.load()
@@ -272,26 +286,35 @@ def test_parts_shown_when_needed(tool_window, qtbot):
                 panel._refresh(select=0)
                 heights.append(panel.box_list.height())
             assert heights[0] < heights[1] < heights[2] == heights[3], heights
-            # channels and Save regions in the Output part
+            # (0.24.0) Save regions next to Load regions (Crop regions);
+            # the Output part has the two crop buttons, no channel boxes
+            buttons = {b.text(): b for b in
+                       panel.findChildren(crop_gui.QPushButton)}
+            save, load = buttons["Save regions…"], buttons["Load regions…"]
+            assert save.parentWidget() is load.parentWidget()
+            assert abs(save.y() - load.y()) < 5
             output = panel.sections["output"].body
-            assert panel.channel_checks and all(
-                output.isAncestorOf(check) for check in panel.channel_checks)
-            save = [b for b in output.findChildren(crop_gui.QPushButton)
-                    if b.text() == "Save regions…"]
-            assert save
+            assert not output.isAncestorOf(save)
+            assert output.isAncestorOf(panel.zarr_button)
+            assert output.isAncestorOf(panel.tiff_button)
+            assert not output.findChildren(crop_gui.QCheckBox)
         finally:
             viewer.close()
             qtbot.wait(300)
 
 
-def test_settings_ok_leaves_an_open_image_alone(tool_window, qtbot):
-    """The review of 2026-11-08: OK in Settings… applies "New windows start
-    with" only to windows without an image (a window with one keeps its
-    Link zoom/pan and Compress TIFFs; re-ticking Link reset its zoom); the
-    memory cache is compared with napari's own setting (not a stale spin
-    box) and shown in the window; the exact-level tick from the settings is
-    what a cancelled question restores."""
+def test_settings_ok_applies_to_open_windows(tool_window, qtbot):
+    """(0.24.0, the user's choice) OK in Settings… applies Link zoom/pan,
+    napari's layer panels and the Ranges part to every open window at
+    once, also one with an image, whose zoom is not reset when Link does
+    not change (the review of 2026-11-08); (0.24.0) the crop windows read
+    their start (Compress TIFFs) when they open, so a window with an image
+    gets it too. The memory cache is
+    compared with napari's own setting, and changed only if it differs;
+    the exact-level tick from the settings is what a cancelled question
+    restores."""
     from volume_cropper import crop_gui
+    from volume_cropper import ortho_views as ov
     from volume_cropper.load_dialog import LoadChoice
     dask = crop_gui._dask_settings()
     saved = (dask.enabled, dask.cache)
@@ -299,42 +322,55 @@ def test_settings_ok_leaves_an_open_image_alone(tool_window, qtbot):
     with _OwnSettings(), tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
         viewer, panel = tool_window()
+        other_viewer, other = tool_window()          # a window without image
         try:
             settings.update(exact_level=True)
             panel._settings = settings.load()
             panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
             qtbot.wait(300)
             assert panel._view_state["exact"] is panel.exact_check.isChecked()
-            panel.link_check.setChecked(False)
-            panel.compress_check.setChecked(True)
-            # napari's cache changed elsewhere (4 GB); this window's spin box
-            # still shows 2 GB; the dialog asks for 2 GB
+            # (0.24.0) the XZ/YZ list's tick too (it waits for a level)
+            assert panel.side_exact_check.isChecked()
+            assert not panel.side_exact_check.isEnabled()
+            assert panel._view_state["side_exact"] is True
+            settings.update(compress_tiffs=True)
+            panel._settings = settings.load()
+            assert panel.crop_request("tiff").compress is True
+            camera = ov.camera(panel.ortho.views["XY"].model)
+            camera.zoom = camera.zoom * 3
+            zoom = camera.zoom
             dask.enabled, dask.cache = True, 4.0
-            panel.cache_spin.blockSignals(True)
-            panel.cache_spin.setValue(2.0)
-            panel.cache_spin.blockSignals(False)
 
             def answer(dialog):
+                assert [dialog.tabs.tabText(k)
+                        for k in range(dialog.tabs.count())] == list(
+                            crop_gui.SettingsDialog.TABS)
                 dialog.cache_spin.setValue(2.0)
-                dialog.checks["link_views"].setChecked(True)
+                dialog.checks["napari_layer_panels"].setChecked(True)
+                dialog.checks["show_ranges"].setChecked(True)
                 dialog.checks["compress_tiffs"].setChecked(False)
                 return 1
             crop_gui.SettingsDialog.exec = answer
             panel._open_settings()
-            assert not panel.link_check.isChecked()          # kept
-            assert panel.compress_check.isChecked()          # kept
+            qtbot.wait(100)
+            for window, widget in ((viewer, panel), (other_viewer, other)):
+                assert not window.window._qt_viewer.dockLayerList.isHidden()
+                assert not widget.sections["ranges"].isHidden()
+                assert widget.ortho.link_cameras
+            assert abs(camera.zoom - zoom) < 1e-6           # not reset
+            # (0.24.0) the next TIFF window starts uncompressed
+            assert panel.crop_request("tiff").compress is False
+            assert other._settings["compress_tiffs"] is False
             assert abs(crop_gui._dask_settings().cache - 2.0) < 1e-9
-            assert abs(panel.cache_spin.value() - 2.0) < 1e-9
-            # a window without an image takes them
-            other_viewer, other = tool_window()
-            try:
-                assert other.link_check.isChecked()
-                assert not other.compress_check.isChecked()
-            finally:
-                other_viewer.close()
+            # Link switched off and on again from Settings
+            values = settings.load()
+            values["link_views"] = False
+            panel._apply_settings(values)
+            assert not panel.ortho.link_cameras
         finally:
             crop_gui.SettingsDialog.exec = saved_exec
             dask.enabled, dask.cache = saved
+            other_viewer.close()
             viewer.close()
             qtbot.wait(300)
 
@@ -345,9 +381,33 @@ def test_settings_dialog_gives_back_the_choices():
         dialog = crop_gui.SettingsDialog()
         dialog.checks["compress_tiffs"].setChecked(True)
         dialog.section_checks["ranges"].setChecked(True)
+        assert not dialog.checks["show_ranges"].isChecked()     # (0.24.0)
+        dialog.checks["show_ranges"].setChecked(True)
+        # (0.24.0) the XZ/YZ resolution new images start with
+        side = dialog.opening_widgets["side_2d"]
+        assert side.currentData() == "like_xy"
+        side.setCurrentIndex(side.findData("auto"))
+        # (0.24.0) the Crop windows tab: folder, TIFF resolution
+        crop = dialog.crop_widgets
+        assert crop["folder"].text() == ""
+        assert not crop["tiff_voxel"].isEnabled()           # "full" first
+        crop["folder"].setText("  /data/crops  ")
+        crop["tiff_level"].setCurrentIndex(
+            crop["tiff_level"].findData("size"))
+        assert crop["tiff_voxel"].isEnabled()
+        crop["tiff_voxel"].setValue(3.5)
         values = dialog.values()
         assert values["compress_tiffs"] is True
         assert values["sections"]["ranges"] is True
+        assert values["show_ranges"] is True
+        assert values["opening"]["side_2d"] == "auto"
+        assert values["crop_windows"] == {"folder": "/data/crops",
+                                          "tiff_level": "size",
+                                          "tiff_voxel": 3.5}
+        # (0.24.0) the memory cache's "used" figure and Clear cache
+        assert dialog.cache_info.text().endswith("used")
+        dialog._clear_cache()
+        assert crop_gui._dask_cache().total_bytes == 0
         dialog.deleteLater()
 
 

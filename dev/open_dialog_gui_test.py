@@ -24,6 +24,7 @@ from volume_cropper import ortho_views as ov  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from volume_cropper.load_dialog import LoadChoice, LoadDialog  # noqa: E402
 from test_volume_cropper import L_SHAPE, make_test_image  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -197,22 +198,22 @@ check("3D masking: kept + blacked out = the region's data",
 check("3D masking: something is blacked out", lost.any())
 
 # 6. Crop from the restricted load, then from a whole-image load: identical.
-w.out_edit.setText(str(OUT / "crop_region"))
-w.overwrite_check.setChecked(True)
-w._crop(False)
+w.output_folder = str(OUT / "crop_region")
+OVERWRITE = True
+w.crop("zarr", overwrite=OVERWRITE)
 pump(1)
-while not w.crop_selected_button.isEnabled():
+while w._busy:
     pump(0.5)
-first_crop = w._last_output
+first_crop = w.last_results[-1].path
 w._load(image, LoadChoice(), keep_boxes=True)
 pump(2)
 check("reload whole: box kept", len(w.boxes) == 1 and bool(w.boxes[0].outlines))
-w.out_edit.setText(str(OUT / "crop_whole"))
-w._crop(False)
+w.output_folder = str(OUT / "crop_whole")
+w.crop("zarr", overwrite=OVERWRITE)
 pump(1)
-while not w.crop_selected_button.isEnabled():
+while w._busy:
     pump(0.5)
-a, b = vc.open_image(first_crop), vc.open_image(w._last_output)
+a, b = vc.open_image(first_crop), vc.open_image(w.last_results[-1].path)
 same = len(a.levels) == len(b.levels) and all(
     np.array_equal(np.asarray(x.array), np.asarray(y.array))
     for x, y in zip(a.levels, b.levels))
@@ -239,8 +240,8 @@ check("Selected box: channel choice kept",
       [layer.visible for layer in ortho.views["XY"].channel_layers]
       == [True, True, True])
 pump(5)
-print("   read line:", w.read_info.text())
-check("read line shows the amount read", w.read_info.text().startswith("Read"))
+# (0.24.0, the user's wish) no "Read x MB in x s" line any more
+check("no read line", not hasattr(w, "read_info"))
 
 viewer.close()
 print(f"{sum(results)}/{len(results)} checks passed", flush=True)

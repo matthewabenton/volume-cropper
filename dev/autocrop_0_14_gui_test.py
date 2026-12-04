@@ -149,6 +149,7 @@ tifffile.imwrite(path, movie[:, :, None], imagej=True,
                            "finterval": 300.0})
 w._may_discard_boxes = lambda action: True
 from volume_cropper import file_images as fi  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 w.open_image(path, file_choice=fi.FileChoice())
 pump(3)
@@ -171,16 +172,16 @@ check("time-lapse: the region holds the drifting embryo at every "
       "timepoint, from timepoint 2", ok,
       "" if box is None else f"x {box.ranges['x']}, t {box.ranges['t']}; "
       f"{w.object_group.info.text()[:160]}")
-w.out_edit.setText(str(OUT / "crops"))
-w.overwrite_check.setChecked(True)
+w.output_folder = str(OUT / "crops")
+OVERWRITE = True
 viewer.screenshot(str(OUT / "autocrop_movie.png"), canvas_only=False)
-w._crop(False)
+w.crop("tiff", overwrite=OVERWRITE)   # (0.24.0) a file's crops are TIFFs
 end = time.time() + 60
 pump(0.5)
-while time.time() < end and not w.crop_selected_button.isEnabled():
+while time.time() < end and w._busy:
     pump(0.2)
 pump(0.5)
-check("its crop is checked OK", "checked OK" in w.status.text(),
+check("its crop is checked OK", (bool(w.last_results) and not any(r.problems for r in w.last_results)),
       w.status.text().replace("\n", " | ")[:160])
 
 print(f"\n{sum(results)} of {len(results)} checks passed.")

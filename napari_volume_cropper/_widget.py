@@ -63,8 +63,7 @@ class VolumeCropperPanel(QScrollArea):
         button = QPushButton("Use this window…")
         button.setToolTip(
             "Turns this window into Volume Cropper (asks first: its layers "
-            "are removed when an image is opened, and napari's 2D/3D and "
-            "grid buttons stay hidden until the window is closed).")
+            "are removed when an image is opened).")
         button.clicked.connect(self._use_this_window)
         layout.addWidget(button)
         layout.addStretch()

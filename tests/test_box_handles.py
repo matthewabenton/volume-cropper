@@ -32,6 +32,18 @@ check that:
   changes in quick succession one), undo and redo restore them in order
   on the same region objects, a new change drops the redo steps, another
   image starts a new history.
+- (0.24.0, the user's wish) the same in the 2D views: a press anywhere
+  along an edge of the selected region's rectangle grabs that edge, a
+  corner its two edges, the centre's dot the region (the nearest wins,
+  the centre on a tie); a drag moves the edges as far as the mouse
+  moved (Shift around the centre, Ctrl to a round step), within the
+  image, and the values not dragged stay exactly; in the window the
+  dots show only with Move view (not while seeds or gap lines are
+  added), the pointer shows what a press grabs, the view does not pan
+  while dragging, the other views follow, a press away is left to
+  panning, and undo takes a drag back in one step.
+- before an image is open, moving, pressing, dragging and double-clicking
+  over any view do nothing (and fail nowhere).
 """
 
 from pathlib import Path
@@ -627,6 +639,319 @@ def ov_module():
 def ortho_camera(view):
     from volume_cropper import ortho_views
     return ortho_views.camera(view.model)
+
+
+# --- the 2D views (0.24.0, the user's wish) --------------------------------
+
+PLANE = ("y", "x")
+
+
+def test_pick_edges_2d():
+    zoom = 10.0     # pixels per µm: an edge within 0.8 µm, the centre 1.2 µm
+
+    def pick(y, x, ranges=RANGES):
+        return bh.pick_edges_2d(ranges, PLANE, (y, x), zoom)
+
+    # anywhere along an edge (inside or outside the region), not beyond
+    # its ends
+    assert pick(5.5, 3.0) == (("y", 0),)
+    assert pick(15.6, 7.0) == (("y", 1),)
+    assert pick(9.0, 1.5) == (("x", 0),)
+    assert pick(4.0, 13.5) is None
+    # a corner: both edges, the nearer first
+    assert pick(5.2, 12.5) == (("y", 0), ("x", 1))
+    assert pick(14.5, 2.1) == (("x", 0), ("y", 1))
+    # the centre's dot
+    assert pick(10.5, 7.5) == bh.CENTRE
+    # far from all: None (the press pans)
+    assert pick(8.0, 5.0) is None
+    # a narrow region: the nearest wins, the centre on a tie
+    narrow = {**RANGES, "x": (6.0, 8.0)}
+    assert pick(10.0, 7.5, narrow) == bh.CENTRE
+    assert pick(10.0, 7.8, narrow) == (("x", 1),)
+
+
+def test_drag_2d():
+    drawn = {"z": (10.0, 30.0), "y": (5.0, 15.0), "x": (2.0, 12.0)}
+    held = {"z": (10.3, 29.9), "y": (5.2, 14.9), "x": (2.0, 12.0)}
+    extents = {"y": (0.0, 20.0), "x": (0.0, 20.0)}
+    smallest = {"y": 0.5, "x": 0.5}
+
+    def drag(grab, move, **kwargs):
+        pressed = {"y": 7.0, "x": 7.0}
+        point = {a: pressed[a] + m for a, m in zip(PLANE, move)}
+        return bh.drag_2d(drawn, held, grab, pressed, point, extents,
+                          smallest, **kwargs)
+
+    # an edge moves as far as the mouse, from where it is drawn; the
+    # panel's other values stay exactly
+    shown, changed, shift = drag((("y", 0),), (1.0, 5.0))
+    assert shown["y"] == (6.0, 15.0) and shown["x"] == drawn["x"]
+    assert changed == {"y": (6.0, 14.9)} and shift is None
+    # a corner: both edges
+    shown, changed, _ = drag((("y", 1), ("x", 1)), (2.0, -3.0))
+    assert shown["y"] == (5.0, 17.0) and shown["x"] == (2.0, 9.0)
+    assert changed == {"y": (5.2, 17.0), "x": (2.0, 9.0)}
+    # Shift: around the centre; Ctrl: a round value
+    shown, changed, _ = drag((("x", 1),), (0.0, 1.0), symmetric=True)
+    assert shown["x"] == (1.0, 13.0) and changed == {"x": (1.0, 13.0)}
+    shown, _, _ = drag((("x", 1),), (0.0, 1.4), step=5.0)
+    assert shown["x"] == (2.0, 15.0)
+    # within the image, and at least `smallest` wide
+    shown, _, _ = drag((("x", 1),), (0.0, 30.0))
+    assert shown["x"] == (2.0, 20.0)
+    shown, _, _ = drag((("x", 1),), (0.0, -30.0))
+    assert shown["x"] == (2.0, 2.5)
+    # the centre: the region moves, also the panel's values, by the same
+    # amount; at the image's edge it stops
+    shown, changed, shift = drag(bh.CENTRE, (1.0, -1.0))
+    assert shown["y"] == (6.0, 16.0) and shown["x"] == (1.0, 11.0)
+    assert changed == {"y": (6.2, 15.9), "x": (1.0, 11.0)}
+    assert shift == {"y": 1.0, "x": -1.0}
+    assert shown["z"] == drawn["z"]
+    shown, changed, shift = drag(bh.CENTRE, (0.0, -5.0))
+    assert shown["x"] == (0.0, 10.0) and shift["x"] == -2.0
+
+
+def test_edge_cursor_kind():
+    kind = ov_module().OrthoViews.edge_cursor_kind
+    assert kind(None, PLANE) is None
+    assert kind(bh.CENTRE, PLANE) == "centre"
+    assert kind((("y", 0),), PLANE) == "vertical"       # a horizontal line
+    assert kind((("x", 1),), PLANE) == "horizontal"
+    assert kind((("y", 0), ("x", 0)), PLANE) == "falling"   # top left
+    assert kind((("x", 1), ("y", 1)), PLANE) == "falling"   # bottom right
+    assert kind((("y", 0), ("x", 1)), PLANE) == "rising"    # top right
+
+
+class _Mouse2D:
+    """Simulated mouse events for a 2D view's handlers (napari passes the
+    same event object on, changing its contents)."""
+
+    def __init__(self, ortho, name, qtbot):
+        self.ortho, self.qtbot = ortho, qtbot
+        self.view = ortho.views[name]
+        self.ndim = len(self.view.order)
+
+    def event(self, kind, point, modifiers=()):
+        position = np.zeros(self.ndim)
+        position[-2:] = point
+        return SimpleNamespace(type=kind, button=1,
+                               modifiers=tuple(modifiers),
+                               position=position, pos=(100.0, 100.0))
+
+    def press(self, point, modifiers=()):
+        ev = self.event("mouse_press", point, modifiers)
+        drag = self.ortho._edge_drag(self.view)(self.view.model, ev)
+        try:
+            next(drag)
+        except StopIteration:
+            return None
+        return drag, ev
+
+    def move(self, pressed, step):
+        drag, ev = pressed
+        new = ev.position.copy()
+        new[-2:] += step
+        ev.type, ev.position = "mouse_move", new
+        next(drag)
+
+    def release(self, pressed):
+        drag, ev = pressed
+        ev.type = "mouse_release"
+        try:
+            next(drag)
+        except StopIteration:
+            pass
+        self.qtbot.wait(300)
+
+    def hover(self, point):
+        ev = self.event("mouse_move", point)
+        self.ortho._edge_hover(self.view)(self.view.model, ev)
+
+
+def test_drag_edges_in_2d_window(tool_window, qtbot):
+    from qtpy.QtCore import Qt
+    from volume_cropper import crop_gui
+    from volume_cropper.load_dialog import LoadChoice
+    merge = crop_gui.UNDO_MERGE_S
+    with tempfile.TemporaryDirectory() as tmp:
+        make_test_image(Path(tmp) / "src.zarr")
+        viewer, panel = tool_window()
+        try:
+            crop_gui.UNDO_MERGE_S = 0.0         # every change a step
+            panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
+            qtbot.wait(300)
+            ortho = panel.ortho
+            i = panel._new_box(dict(RANGES))
+            panel._refresh(select=i)
+            ortho.set_tool("pan_zoom")
+            qtbot.wait(300)
+            box = panel.boxes[i]
+            xy, xz = ortho.views["XY"], ortho.views["XZ"]
+            # the dots: the edges' middles and the centre, in every 2D
+            # view, HANDLE_PIXELS wide on screen; only with Move view
+            for name in ov_module().VIEWS_2D:
+                view = ortho.views[name]
+                assert view.handles.visible, name
+                points = bh.handle_points(ortho.box_ranges[i], view.plane)
+                assert np.allclose(view.handles.data, list(points.values()))
+                assert np.allclose(view.handles.size,
+                                   ov_module().HANDLE_PIXELS
+                                   / ortho_camera(view).zoom)
+            ortho.set_tool("add_polygon")
+            qtbot.wait(100)
+            assert not xy.handles.visible
+            ortho.set_tool("pan_zoom")
+            qtbot.wait(100)
+            assert xy.handles.visible
+            ortho.set_gap_mode(True)
+            assert not xy.handles.visible
+            ortho.set_gap_mode(False)
+            ortho.on_seed_click = lambda point, name: None
+            assert not xy.handles.visible
+            ortho.on_seed_click = None
+            assert xy.handles.visible
+            mouse = _Mouse2D(ortho, "XY", qtbot)
+            cam = ortho_camera(xy)
+            drawn = dict(ortho.box_ranges[i])
+            middle_y = sum(drawn["y"]) / 2
+
+            # the pointer shows what a press would grab
+            mouse.hover((middle_y, drawn["x"][1]))
+            assert ortho._edge_cursor["XY"] == "horizontal"
+            native = ortho._qt_viewers["XY"].canvas.native
+            assert native.cursor().shape() == Qt.CursorShape.SizeHorCursor
+            mouse.hover((middle_y + 3.0, drawn["x"][1] + 6.0))
+            assert ortho._edge_cursor["XY"] is None
+            assert native.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+            # the high-x edge, pressed near (not on) it, 2 µm out: the
+            # view does not pan meanwhile, the other views follow at once,
+            # the panel hears on the release; the other values stay
+            pressed = mouse.press((middle_y + 1.0, drawn["x"][1] + 0.1))
+            assert pressed is not None, "the edge was not grabbed"
+            assert not cam.mouse_pan, "the view pans while dragging"
+            mouse.move(pressed, (0.0, 2.0))
+            assert ortho.box_ranges[i]["x"][1] == drawn["x"][1] + 2
+            assert np.allclose(xz.handles.data,
+                               list(bh.handle_points(ortho.box_ranges[i],
+                                                     xz.plane).values()))
+            assert box.ranges["x"] == RANGES["x"], "applied before release"
+            mouse.release(pressed)
+            assert cam.mouse_pan and cam.mouse_zoom
+            assert box.ranges["x"] == (RANGES["x"][0], drawn["x"][1] + 2)
+            assert box.ranges["y"] == RANGES["y"]
+            assert box.ranges["z"] == RANGES["z"]
+
+            # a corner in XZ (low end of both its axes): both edges
+            mouse_xz = _Mouse2D(ortho, "XZ", qtbot)
+            v, h = xz.plane
+            drawn = dict(ortho.box_ranges[i])
+            before = dict(box.ranges)
+            pressed = mouse_xz.press((drawn[v][0], drawn[h][0]))
+            assert pressed is not None
+            mouse_xz.move(pressed, (-2.0, -1.0))
+            mouse_xz.release(pressed)
+            assert box.ranges[v] == (drawn[v][0] - 2, before[v][1])
+            assert box.ranges[h] == (drawn[h][0] - 1, before[h][1])
+            assert box.ranges["y"] == RANGES["y"]
+
+            # the centre in XY: the region moves in y and x, not in z
+            drawn = dict(ortho.box_ranges[i])
+            before = dict(box.ranges)
+            centre = [sum(drawn[a]) / 2 for a in xy.plane]
+            pressed = mouse.press(centre)
+            assert pressed is not None
+            # (to the right: the corner above took x near the image's left
+            # edge, where a move stops)
+            mouse.move(pressed, (1.0, 1.5))
+            mouse.release(pressed)
+            assert np.allclose(box.ranges["y"], np.add(before["y"], 1.0))
+            assert np.allclose(box.ranges["x"], np.add(before["x"], 1.5))
+            assert box.ranges["z"] == before["z"]
+
+            # undo takes the move back in one step
+            panel._undo_regions()
+            assert panel.boxes[i].ranges == before, panel.boxes[i].ranges
+
+            # a press away from the region: left to panning
+            drawn = dict(ortho.box_ranges[i])
+            assert mouse.press((drawn["y"][1] + 5.0,
+                                drawn["x"][1] + 5.0)) is None
+            assert cam.mouse_pan
+            # a press and release without a move changes nothing
+            before = dict(panel.boxes[i].ranges)
+            centre = [sum(drawn[a]) / 2 for a in xy.plane]
+            pressed = mouse.press(centre)
+            assert pressed is not None
+            mouse.release(pressed)
+            assert panel.boxes[i].ranges == before
+            assert ortho.box_ranges[i] == drawn
+        finally:
+            crop_gui.UNDO_MERGE_S = merge
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_mouse_over_an_empty_window(tool_window, qtbot):
+    """Before an image is open the views have no axes yet: moving the
+    mouse over any view, pressing, dragging and double-clicking there must
+    do nothing (0.24.0.dev0's edge pointer failed at every move over the
+    empty window, the user, 2026-12-03). Each of the tool's own mouse
+    handlers gets the events napari would give it."""
+    import inspect
+
+    viewer, panel = tool_window()
+    try:
+        ortho = panel.ortho
+        assert ortho.image is None
+
+        def ours(handlers):
+            # the tool's handlers, not napari's own (e.g. drag to zoom)
+            return [f for f in handlers if getattr(f, "__module__", "")
+                    == "volume_cropper.ortho_views"]
+
+        def event(kind, model, point):
+            # napari's position has one value per axis of the view's dims
+            # (2 without layers); the rest as napari's mouse events have it
+            position = np.zeros(len(model.dims.point))
+            position[-2:] = point
+            return SimpleNamespace(
+                type=kind, button=1, modifiers=(), position=position,
+                pos=np.array([100.0, 100.0]), is_dragging=False,
+                dims_displayed=tuple(model.dims.displayed),
+                view_direction=None)
+
+        for name, view in ortho.views.items():
+            model = view.model
+            if name in ov_module().VIEWS_2D:      # (the handlers are there)
+                assert ours(model.mouse_move_callbacks), name
+                assert ours(model.mouse_drag_callbacks), name
+            for handler in ours(model.mouse_move_callbacks):
+                handler(model, event("mouse_move", model, (5.0, 7.0)))
+            for handler in ours(model.mouse_double_click_callbacks):
+                handler(model, event("mouse_double_click", model,
+                                     (5.0, 7.0)))
+            for handler in ours(model.mouse_drag_callbacks):
+                ev = event("mouse_press", model, (5.0, 7.0))
+                drag = handler(model, ev)
+                if not inspect.isgenerator(drag):
+                    continue
+                try:                     # press, move, release
+                    next(drag)
+                    ev.type, ev.position = "mouse_move", ev.position + 3.0
+                    next(drag)
+                    ev.type = "mouse_release"
+                    next(drag)
+                except StopIteration:
+                    pass
+            # the pointer stays napari's own
+            assert ortho._edge_cursor.get(name) is None, name
+        qtbot.wait(100)
+    finally:
+        viewer.close()
+        qtbot.wait(300)
 
 
 if __name__ == "__main__":

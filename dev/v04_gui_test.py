@@ -27,6 +27,7 @@ from volume_cropper import crop_gui  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from volume_cropper.load_dialog import LoadChoice  # noqa: E402
 from test_volume_cropper import make_test_image  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -74,8 +75,9 @@ def draw(view, points):
     pump(0.8)
 
 
-def crop_and_wait(w, timeout=300):
-    w._crop(all_boxes=False)
+def crop_and_wait(w, timeout=300, **changes):
+    """(0.24.0) changes: the crop window's choices, e.g. channels=[0, 2]."""
+    w.crop("zarr", overwrite=OVERWRITE, **changes)
     pump(0.5)
     return wait_for(lambda: not w.cancel_button.isEnabled(), timeout)
 
@@ -93,7 +95,7 @@ w.open_image(src, choice=LoadChoice())
 pump(2)
 check("synthetic: summary and 3 channel boxes",
       w.image_info.text().startswith("OME-Zarr 0.4")
-      and len(w.show_checks) == 3 and len(w.channel_checks) == 3,
+      and len(w.show_checks) == 3 and len(w.image.channel_labels) == 3,
       w.image_info.text().splitlines()[0])
 w.show_checks[1].setChecked(False)
 pump(1)
@@ -106,12 +108,12 @@ draw(xy, [(8.1, 6.1), (8.1, 20.3), (24.1, 13.2)])
 w._finish_region()
 w._refresh(select=0)
 pump(0.5)
-w.channel_checks[1].setChecked(False)               # save channels 0 and 2
 pump(0.5)
 viewer.window._qt_window.grab().save(str(OUT / "synthetic_window.png"))
-w.out_edit.setText(str(OUT / "crops"))
-w.overwrite_check.setChecked(True)
-done = crop_and_wait(w, 120)
+w.output_folder = str(OUT / "crops")
+OVERWRITE = True
+# (0.24.0) channels 0 and 2, as ticked in the crop window
+done = crop_and_wait(w, 120, channels=[0, 2])
 out = vc.output_path_for(w.image, w.boxes[0], OUT / "crops")
 record = (zarr.open_group(out, mode="r").attrs.get("crop_provenance", {})
           if out.exists() else {})

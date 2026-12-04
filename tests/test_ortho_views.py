@@ -166,13 +166,23 @@ def test_read_estimate():
         region = ov.loaded_region(image)
         # Views of 20 x 20 pixels. Fitting the image (z 80, y 37.5, x 32.5
         # µm) into XZ and YZ needs 4.2 µm per pixel. XY then shows level 3
-        # (4 µm voxels), but XZ and YZ need level 2, whose z voxels (4 µm)
-        # are still smaller than a pixel: their z is coarser than x and y.
+        # (4 µm voxels). With Auto, XZ and YZ need level 2, whose z voxels
+        # (4 µm) are still smaller than a pixel: their z is coarser than x
+        # and y. (0.24.0) Like XY, the default: they show XY's level 3.
         sizes = {name: (20, 20) for name in ov.VIEWS_2D}
+        assert ov.fitted_levels(image, region, sizes, side_level=None) \
+            == {"XY": 3, "XZ": 2, "YZ": 2}
         levels = ov.fitted_levels(image, region, sizes)
-        assert levels == {"XY": 3, "XZ": 2, "YZ": 2}
+        assert levels == {"XY": 3, "XZ": 3, "YZ": 3}
         assert ov.fitted_levels(image, region, sizes, level_2d=1,
                                 exact=True) == {"XY": 1, "XZ": 1, "YZ": 1}
+        # a level of their own: that level and coarser (here 2, the one
+        # for the zoom), or with exact only that level
+        assert ov.fitted_levels(image, region, sizes, side_level=1) \
+            == {"XY": 3, "XZ": 2, "YZ": 2}
+        assert ov.fitted_levels(image, region, sizes, side_level=1,
+                                side_exact=True) == {"XY": 3, "XZ": 1,
+                                                     "YZ": 1}
         orders = ov.view_orders(image)
         planes = sum(ov.plane_read_bytes(image, levels[n],
                                          tuple(orders[n][-2:]), region, 2)
@@ -183,6 +193,13 @@ def test_read_estimate():
         auto = ov.auto_3d_level(image, region=region, n_channels=2)
         assert with_3d == planes + preview + ov.volume_bytes(
             image, auto, region, 2)
+        # (0.24.0) with Auto, XZ and YZ read their finer level 2
+        side_auto = sum(ov.plane_read_bytes(image, {"XY": 3}.get(n, 2),
+                                            tuple(orders[n][-2:]), region, 2)
+                        for n in ov.VIEWS_2D)
+        assert side_auto > planes
+        assert ov.open_read_bytes(image, region, 2, sizes, side_level=None) \
+            == side_auto + preview
 
 
 def test_initial_display():
@@ -234,6 +251,45 @@ def test_rectangles():
     assert back == {"z": (10.0, 20.0), "x": (6.0, 7.5)}    # x clipped at 6
     # A shape drawn "backwards" gives the same ranges.
     assert ov.rectangle_ranges(corners[::-1], ("z", "x"), extents) == back
+
+
+def test_rotated_rectangles_are_recognised():
+    """(0.24.0) A rectangle turned with napari's rotation handle is told
+    apart from one that was only moved or resized."""
+    corners = ov.rectangle({"y": (2.0, 10.0), "x": (4.0, 30.0)}, ("y", "x"))
+    assert ov.is_axis_aligned(corners)
+    assert ov.is_axis_aligned(corners + [3.5, -1.0])            # moved
+    centre = corners.mean(axis=0)
+    angle = np.radians(20)
+    turn = np.array([[np.cos(angle), -np.sin(angle)],
+                     [np.sin(angle), np.cos(angle)]])
+    assert not ov.is_axis_aligned((corners - centre) @ turn.T + centre)
+    # napari's float noise on an unrotated rectangle is not a rotation
+    assert ov.is_axis_aligned(corners + 1e-9 * np.arange(8).reshape(4, 2))
+
+
+def test_rectangle_edits_change_the_drawn_region():
+    """(0.24.0) The editable rectangle shows the region as cropped (rounded
+    outward); an edit moves the drawn region's edges by as much as the
+    rectangle's edges moved, and an edge that did not move stays exactly
+    as drawn (no rounding added at each edit)."""
+    import math
+    shown = {"y": (0.0, 10.0), "x": (4.0, 20.0)}         # as cropped
+    drawn = {"y": (0.7, 9.1), "x": (5.3, 19.2)}          # as requested
+    # one edge dragged 4 um further: only that edge moves
+    out = ov.edited_ranges({"y": (0.0, 10.0), "x": (4.0, 24.0)}, shown, drawn)
+    assert out["y"] == drawn["y"] and out["x"][0] == drawn["x"][0]
+    assert math.isclose(out["x"][1], 23.2)
+    # the whole rectangle moved 2.5 um down: the drawn size is kept
+    out = ov.edited_ranges({"y": (2.5, 12.5), "x": (4.0, 20.0)}, shown, drawn)
+    assert math.isclose(out["y"][0], 3.2) and math.isclose(out["y"][1], 11.6)
+    assert math.isclose(out["y"][1] - out["y"][0],
+                        drawn["y"][1] - drawn["y"][0], abs_tol=1e-12)
+    assert out["x"] == drawn["x"]
+    # napari's float noise is no edit
+    out = ov.edited_ranges({"y": (1e-11, 10.0), "x": (4.0, 20.0 - 1e-11)},
+                           shown, drawn)
+    assert out == drawn
 
 
 def test_clipping_planes():
@@ -520,6 +576,59 @@ def test_time_kept_fades_skipped_timepoints():
                         scale0=(2.0, 0.25, 0.25), axes="zyx")
         views.image = vc.open_image(flat)
         assert ov.OrthoViews.time_kept(views, 0)
+
+
+def test_status_text():
+    """(0.24.0) The status bar's text for the mouse over a 2D view: the
+    timepoint as a number (1 = the first), the other positions with the
+    unit once at the end, then each shown channel's value; the pyramid
+    level is named when it is not level 0. The layers are stand-ins that
+    answer get_value as napari's multiscale layers do: (data level, value).
+    """
+    from types import SimpleNamespace
+    # the helpers: whole numbers as they are, others with 4 digits; RGB
+    # values joined by "/"; micrometer as µm, other units abbreviated
+    assert ov._value_text(np.uint16(812)) == "812"
+    assert ov._value_text(np.float32(0.123456)) == "0.1235"
+    assert ov._value_text(np.array([1, 2, 3], np.uint8)) == "1/2/3"
+    assert ov._value_text(True) == "True"
+    assert ov._unit_text("micrometer") == "µm"
+    assert ov._unit_text("nanometer") == "nm"
+    assert ov._unit_text(None) == ""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "lapse.zarr"
+        make_test_image(path, shape0=(9, 2, 10, 40, 40),
+                        factors=[(1, 1, 1, 1, 1), (1, 1, 1, 2, 2)],
+                        axes="tczyx", scale0=(30.0, 1.0, 2.0, 0.5, 0.5))
+        image = vc.open_image(path)
+        labels = image.channel_labels or ["image"]
+        assert len(labels) == 2
+
+        def layer(value, visible=True):
+            return SimpleNamespace(
+                visible=visible, vc_levels=(0, 1),
+                get_value=lambda position, world: value)
+
+        model = SimpleNamespace(cursor=SimpleNamespace(
+            position=(60.0, 4.0, 10.0, 12.25)))      # t z y x, t = frame 2
+        view = SimpleNamespace(model=model, order=["t", "z", "y", "x"],
+                               channel_layers=[layer((0, 812)),
+                                               layer((0, 95))])
+        tool = SimpleNamespace(image=image)
+        text = ov.OrthoViews.status_text(tool, view)
+        assert text == (f"t 3  z 4.0  y 10.0  x 12.2 µm · "
+                        f"{labels[0]} 812, {labels[1]} 95"), text
+        # the level shown named; a hidden channel left out
+        view.channel_layers = [layer((1, 7.5)), layer((1, 3), False)]
+        text = ov.OrthoViews.status_text(tool, view)
+        assert text.endswith(f" · {labels[0]} 7.5 (level 1)"), text
+        # outside the data (napari answers None): the position only
+        view.channel_layers = [layer((0, None)), layer((0, None))]
+        text = ov.OrthoViews.status_text(tool, view)
+        assert text == "t 3  z 4.0  y 10.0  x 12.2 µm", text
+        # no image: nothing
+        assert ov.OrthoViews.status_text(SimpleNamespace(image=None),
+                                         view) == ""
 
 
 if __name__ == "__main__":

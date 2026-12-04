@@ -3,6 +3,124 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.24.0 (2026-12-04, beta)
+
+The UI revamp from the user's feedback on 0.23.5 (12 items, 2026-12-03),
+in phases on experimental (dac69a0 to 755f230). The cropping code
+(`core.py`), the notebook, the command line and the environment are
+unchanged.
+
+- **Crop windows (Phase 4, items 10 and 6):** the Output part has two
+  buttons, *Crop and save as OME-Zarr…* (only for an OME-Zarr image) and
+  *Crop and save as TIFF…*, each opening a `CropWindow`
+  (`crop_window.py`, new: `CropRequest`, `CropItem`): output folder with
+  *Browse…*, one tick per channel, one tick per region with its size in
+  voxels and bytes, *Select all* / *Select none*, *Overwrite earlier crops*
+  (never ticked at first), the total, *Crop* / *Close*; the TIFF window
+  also has the resolution list (with voxel sizes), *Compress (zstd)* and
+  *Whole image* (the part loaded; ticked when there is no region).
+  Starting choices: the regions selected (all if none), the folder used
+  last in this main window, else Settings' *Crop windows* tab (folder,
+  TIFF resolution by voxel size, compression; a file read into memory:
+  compressed as the file is). 0.23.6's checks (`start_crop`) show their
+  messages over the window, which stays open. Removed: the folder field,
+  *Channels to crop*, the Overwrite and Compress ticks, the TIFF level list
+  and *Crop selected* / *Crop all* / *Save as TIFF…*. **Per-region channels
+  go from the window:** the run's channels apply to every region; regions
+  files, the library, the notebook and the command line keep theirs.
+  *Save regions…* moved next to *Load regions…*. Scripts crop with
+  `panel.crop("zarr" or "tiff", all_regions=False, **CropRequest fields)`
+  and `panel.output_folder`. A crop window deletes itself when closed (as
+  the panel's child it would keep the main window in memory).
+- **Dragging a region's edges in 2D (Phase 2b, the user's wish):** with
+  Move view, the selected region's rectangle in XY, XZ and YZ has a dot on
+  each edge and a centre diamond; a press anywhere along an edge grabs it,
+  a corner both edges, the diamond the region; resize pointers show what
+  a press grabs; Shift around the centre, Ctrl to round steps; no panning
+  meanwhile, the other views follow at once, one undo step per drag. Not
+  with the drawing tools, Select, seeds or gap lines.
+  `box_handles.pick_edges_2d` and `drag_2d` (no window).
+- **The side views' own resolution (Phase 3, items 1 and 2):** *XY
+  resolution* (was *2D resolution*) and *XZ/YZ resolution*: *Like XY* (new
+  default: the level XY shows, following it), *Auto (from zoom)* (as
+  before) or a level, each with its own *exact level*; both lists show
+  each level's voxel size (z × y × x). The large-read question, the
+  projection check, the *What to load* estimate and the remembered view
+  state count the side choice. Worked out from a real image's metadata
+  (no pixels read): at Auto the side views often read a much finer level
+  than XY, and many times as much data; at Like XY all three read XY's
+  level.
+- **Settings in tabs (Phase 2, item 3):** *Window* (memory cache, Link
+  zoom/pan, napari's layer panels, the tool's layers in napari's list,
+  *Show the Ranges part*, parts open; applied to every open window at
+  OK), *View*, *Autocropper*, *Crop windows*. The View part loses the
+  cache, Link zoom/pan and napari's panels.
+- **Status bar (Phase 1 and 2):** over XY, XZ and YZ all three positions
+  (the timepoint from 1) and each shown channel's value, from the level on
+  screen (named when not 0; over a projection, the projected value); the
+  tool's key list (`TOOL_HELP`) on the right, in every view. napari's own
+  XY status no longer overwrites it.
+- **Less text (items 4, 5, 11, 12):** the Ranges part hidden unless
+  ticked in Settings; no "Read x MB in x s" / "Reading…" line, no "J over
+  a 2D view…" line, no "Checked: …" lines or "checked OK" after a crop (a
+  failed check still warns and says CHECK FAILED; results in
+  `CropWidget.last_results`), no help text under the regions (the 3D view
+  has a short tip), no plan text under Ranges (only its warnings), no text
+  lines under the Levels histogram (tooltips at the pointer); no *Open last
+  crop in a new window*. Tooltips: 32 shortened to at most two sentences
+  and 200 characters, checked by `tests/test_tooltips.py`.
+- **Projections (item 7):** the depth list starts at "choose depth…";
+  Max or Mean project only once a depth is chosen; No projection resets
+  it.
+- **Fix (item 9):** napari's unused shape keys (E, L, Shift+L, T, 7, F,
+  B, Ctrl+C, Ctrl+V) do nothing on the crop regions layers (bound to a
+  function that does nothing: napari's documented `...` blocker crashed
+  PyQt6 on a real key press, found by the visible check, 4c3ee9c); a tool
+  chosen another way is switched back; a corner added to or removed from
+  a region's rectangle is undone.
+- **Fix (item 8):** a region's editable rectangle is the region as cropped,
+  on its solid line, so Select and Edit points no longer show an
+  invisible shape inside it; edits apply as edge changes (no creep from
+  rounding); a rotation is undone.
+- **Fix (also in 0.23.6):** images with 3 or 4 z planes, 30 px or more
+  wide, failed to open: napari took YZ's last axis for RGB(A). The
+  channel layers and the 3D view's blacked-out layers are made with
+  `rgb=False` (2f0ee2f).
+- **Fix (0.24.0.dev0 only):** before an image was open, every mouse move
+  over a 2D view raised an IndexError (the new edge pointer asked for the
+  view's axes; 755f230, found by the user).
+- **Launchers: only the tool's own environment (the user's choice,
+  2026-12-04):** without an environment `volume_cropper` (and without
+  `VOLUME_CROPPER_ENV`), `volume_cropper.bat` and `.sh` used `napari-env`.
+  A colleague's `napari-env` had no matplotlib, which the window imports
+  at start since 0.20.0 (Levels), so it stopped with ModuleNotFoundError.
+  Now both launchers stop in every mode (window, `--napari`, plugin
+  install) with "The conda environment "volume_cropper" was not found",
+  the `conda env create` command and a hint about `VOLUME_CROPPER_ENV`.
+  New guide rows for that message and for "No module named …".
+- **Tests:** 320 (pytest, env `volume_cropper_dev`; all passed on the
+  release, also under Python 3.12 and 3.13, envs `volume_cropper_py312`
+  and `volume_cropper_py313`): new
+  `tests/test_crop_windows.py`, `test_tooltips.py`, 2D dragging and the
+  empty window in `test_box_handles.py`, the side views' resolution, 3 or 4
+  planes, both launchers run against a stand-in conda
+  (`test_plugin.py::test_launchers_use_only_the_tools_environment`; the
+  `.sh` with Git for Windows' bash; both fail on 0.23.6's launchers). Visible checks: `dev/ui_revamp_0_24_gui_test.py` (24/24),
+  `ui_revamp_0_24_phase2_gui_test.py` (18/18),
+  `ui_revamp_0_24_phase34_gui_test.py` (26/26). The dev check scripts
+  were rewritten for the crop windows (not `tiff_0_10`, stale since
+  0.15.0).
+- **Documents:** guide, README, patch notes and NOT_YET_TESTED for the new
+  window; new guide pictures of the crop windows, a region's dots in 2D
+  and Settings' *Window* tab. Two fixes in `dev/guide_screenshots.py`:
+  `load_dialog.png` had not been retaken since 0.20.0 (after the
+  restructure the script looked for `load_dialog.py` in the tool folder,
+  not in the package), and `levels.png`, joined from two grabs, was drawn
+  at its logical size on a scaled display (an empty band, blurry; hidden
+  until 0.24.0 took away the text under the histogram). The demo films
+  (`dev/demo_movies.py`, git-ignored output) were made again: crop
+  windows, dragging a region's edges in XZ.
+
 ## 0.23.6 (2026-12-03, beta)
 
 Fixes from a code review of 0.23.5, each checked against the code

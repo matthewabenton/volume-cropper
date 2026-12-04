@@ -7,16 +7,19 @@ that:
   workers or keeping the position any more (crops use fixed values);
 - scrolling the panel with the wheel or touchpad changes no number field
   or list under the pointer (they take the wheel only when focused);
-- "Save as TIFF…" saves the selected region straight to a TIFF at the
-  chosen resolution, without an OME-Zarr crop, and is hidden for a file
-  read into memory (whose crops are TIFFs anyway);
-- the TIFF resolutions have a row of their own and say what they are;
 - (0.18.0) several regions, and several polygons, can be selected and
   deleted at once (asking first), and the region clicked last stays the
   selected one;
 - (0.23.6) no other image is opened, and "What to load" is not changed,
-  while a crop runs; the crop buttons say why when there is nothing to
-  crop.
+  while a crop runs (0.24.0: the crop windows, TIFFs and the messages
+  when there is nothing to crop are tested in test_crop_windows.py);
+- (0.24.0, the user's UI feedback of 2026-12-03) the status after a crop
+  no longer says what was checked (the results are in ``last_results``);
+  a region's editable rectangle sits on its solid line and edits move
+  only the edges dragged; a projection waits until a depth is chosen;
+  napari's unused shape tools do nothing on the "crop regions" layers;
+  the status bar shows the tool's keys at its right, always, and the
+  position under the mouse in XZ and YZ too.
 """
 
 from pathlib import Path
@@ -78,74 +81,6 @@ def test_wheel_scrolls_the_panel_not_the_values(tool_window, qtbot):
             QApplication.sendEvent(spin, event)
             qtbot.wait(100)
             assert spin.value() == before, "the wheel changed a value"
-        finally:
-            viewer.close()
-            qtbot.wait(300)
-
-
-def test_save_as_tiff_button(tool_window, qtbot):
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        make_test_image(tmp / "src.zarr")
-        viewer, panel = _window_with_image(tool_window, qtbot, tmp / "src.zarr")
-        try:
-            combo = panel.tiff_level_combo
-            assert combo.itemText(0).startswith("full resolution: ")
-            assert combo.itemText(1).startswith("level 1: ")
-            assert panel.tiff_button.isVisibleTo(panel)
-            panel.boxes = [vc.CropBox("cube", {"z": (10, 70), "y": (2, 30),
-                                               "x": (2, 30)}, channels=[1])]
-            panel._refresh(select=0)
-            combo.setCurrentIndex(1)
-            assert "Save as TIFF: level 1" in panel.plan_label.text()
-            panel.out_edit.setText(str(tmp / "out"))
-            panel._crop(False, tiff_only=True)
-            # the TIFF is written in a background thread: wait (at most a
-            # minute) until the button is usable again and the check says OK
-
-            def tiff_written():
-                assert panel.tiff_button.isEnabled()
-                assert "checked OK" in panel.status.text(), \
-                    panel.status.text()
-
-            qtbot.waitUntil(tiff_written, timeout=60_000)
-            assert sorted(p.name for p in (tmp / "out").iterdir()) == [
-                "src_cube_level1.tif"]           # no .zarr, no temp folder
-        finally:
-            viewer.close()
-            qtbot.wait(300)
-
-
-def test_crop_buttons_say_why_nothing_happens(tool_window, qtbot,
-                                              monkeypatch):
-    """(0.23.6, the review of 0.23.5) Crop selected, Crop all and Save as
-    TIFF say why when there is nothing to crop (they did nothing)."""
-    from volume_cropper import crop_gui
-    told = []
-    monkeypatch.setattr(crop_gui.QMessageBox, "information",
-                        lambda parent, title, text, *args:
-                        told.append((title, text)))
-    with tempfile.TemporaryDirectory() as tmp:
-        make_test_image(Path(tmp) / "src.zarr")
-        viewer, panel = tool_window()
-        try:
-            panel._crop(True)
-            assert told[-1] == ("Crop", "Open an image first.")
-            from volume_cropper.load_dialog import LoadChoice
-            panel.open_image(Path(tmp) / "src.zarr", choice=LoadChoice())
-            qtbot.wait(300)
-            panel._crop(False)
-            assert told[-1] == ("Crop", "Draw a crop region first: press "
-                                "New region.")
-            panel._add_box()
-            panel.box_list.setCurrentRow(-1)      # none selected
-            panel._crop(False)
-            assert told[-1] == ("Crop", "Select a region in the list "
-                                "first, or press Crop all.")
-            panel._crop(False, tiff_only=True)
-            assert told[-1] == ("Save as TIFF",
-                                "Select a region in the list first.")
-            assert len(told) == 4
         finally:
             viewer.close()
             qtbot.wait(300)
@@ -350,22 +285,28 @@ def test_layer_list_row_without_data(tool_window, qtbot):
         qtbot.wait(300)
 
 
-def test_no_tiff_button_for_files(tool_window, qtbot):
-    """A file read into memory: its crops are TIFFs, so no "Save as
-    TIFF…" and no TIFF resolution."""
+def test_stacks_of_three_or_four_planes_open(tool_window, qtbot):
+    """(0.24.0, found by the visible check of 2026-12-03) A stack of 3 or
+    4 planes, 30 pixels or more wide: the YZ view has z last, which napari
+    took for RGB(A) colours (its guess when not told), so the layer was 2D
+    and opening failed. Every view's layers are 3D and not RGB."""
     import tifffile
 
     from volume_cropper import file_images as fi
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "stack.tif"
-        tifffile.imwrite(path, np.zeros((4, 16, 16), np.uint16),
-                         photometric="minisblack")      # planes, not RGB
         viewer, panel = tool_window()
         try:
-            panel.open_image(path, file_choice=fi.FileChoice())
-            qtbot.wait(300)
-            assert not panel.tiff_button.isVisibleTo(panel)
-            assert not panel.tiff_level_combo.isVisibleTo(panel)
+            for planes in (3, 4):
+                path = Path(tmp) / f"stack{planes}.tif"
+                tifffile.imwrite(path, np.zeros((planes, 40, 40), np.uint16),
+                                 photometric="minisblack")
+                panel.open_image(path, file_choice=fi.FileChoice())
+                qtbot.wait(300)
+                assert panel.image is not None
+                assert panel.image.levels[0].array.shape == (planes, 40, 40)
+                for name in ("XY", "XZ", "YZ"):
+                    layer = panel.ortho.views[name].channel_layers[0]
+                    assert layer.ndim == 3 and not layer.rgb, (planes, name)
         finally:
             viewer.close()
             qtbot.wait(300)
@@ -525,15 +466,16 @@ def test_level_shown_while_another_image_opens_at_a_coarse_level(tool_window, qt
             ortho = panel.ortho
             n = ortho.region.n_levels
             assert n >= 2
-            view = ortho.views["XZ"]
+            # (XY: since 0.24.0 XZ and YZ hold only XY's level, Like XY)
+            view = ortho.views["XY"]
             layer = view.channel_layers[0]
             assert layer.vc_levels == tuple(range(n))      # Auto: all
             layer._data_level = 1      # (napari's, as when zoomed out)
             ortho.level_2d = n - 1     # (as _load sets it, before set_image)
             assert ortho.current_level(view) == 1          # the layer's own
-            ortho._levels_shown.pop("XZ", None)
+            ortho._levels_shown.pop("XY", None)
             ortho._on_level_shown(view)                    # (raised before)
-            assert ortho._levels_shown["XZ"] == 1
+            assert ortho._levels_shown["XY"] == 1
             # the whole opening at the coarsest level
             panel.open_image(path, choice=LoadChoice(level_2d=n - 1))
             qtbot.wait(300)
@@ -592,6 +534,128 @@ def test_opening_zooms_to_the_chosen_level(tool_window, qtbot):
         finally:
             viewer.close()
             qtbot.wait(300)
+
+
+def test_side_views_resolution(tool_window, qtbot, monkeypatch):
+    """(0.24.0, the user's wish) The XZ and YZ views have their own
+    resolution list. Like XY (the default) gives them only the level XY
+    shows, and they follow when XY shows another level (zoom); Auto and a
+    level of their own work as XY's list. Both lists show each level's
+    voxel size z × y × x. "What to load" keeps the window's choice and
+    counts it in its estimate; a "No" to the large-read question puts the
+    list back; a large projection's coarser level is set in both lists."""
+    from volume_cropper import crop_gui
+    from volume_cropper import ortho_views as ov
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            ortho = panel.ortho
+            n = ortho.region.n_levels
+            assert n >= 3
+            xy, xz, yz = (ortho.views[name] for name in ov.VIEWS_2D)
+
+            def built(view):
+                return view.channel_layers[0].vc_levels
+
+            # Like XY at first: XZ and YZ hold only XY's level
+            assert ortho.side_level == ov.LIKE_XY
+            assert panel.side_combo.currentIndex() == 0
+            assert not panel.side_exact_check.isEnabled()
+            shown = ortho._levels_shown["XY"]
+            assert built(xz) == built(yz) == (shown,)
+            assert panel.side_combo.itemText(0) == f"Like XY (level {shown})"
+            # the voxel sizes, z × y × x, in both lists
+            scale = panel.image.levels[1].scale
+            text = f"level 1 ({scale[-3]:.3g} × {scale[-2]:.3g} × " \
+                f"{scale[-1]:.3g} µm)"
+            assert panel.level_combo.itemText(2) == text
+            assert panel.side_combo.itemText(3) == text
+            # XY shows another level, as napari reports it after a zoom
+            # (the test windows are hidden and never drawn, so napari picks
+            # no level from the zoom here; the visible check zooms for
+            # real): the side views follow a moment later
+            layer = xy.channel_layers[0]
+            other = n - 1 if shown != n - 1 else 0
+            layer._data_level = layer.vc_levels.index(other)
+            ortho._on_level_shown(xy)
+            qtbot.waitUntil(lambda: built(xz) == built(yz) == (other,),
+                            timeout=3000)
+            assert panel.side_combo.itemText(0) == f"Like XY (level {other})"
+            # Auto: all levels, napari picks from the zoom
+            panel.side_combo.setCurrentIndex(1)
+            panel._on_side_level()               # as the list's "activated"
+            qtbot.wait(200)
+            assert ortho.side_level is None
+            assert built(xz) == built(yz) == tuple(range(n))
+            # a level of their own, then exactly that level
+            panel.side_combo.setCurrentIndex(1 + 2)          # level 1
+            panel._on_side_level()
+            assert panel.side_exact_check.isEnabled()
+            assert built(xz) == tuple(range(1, n))
+            panel.side_exact_check.setChecked(True)          # (its handler)
+            qtbot.wait(200)
+            assert (ortho.side_level, ortho.side_exact) == (1, True)
+            assert built(xz) == built(yz) == (1,)
+            assert built(xy) == tuple(range(n))              # XY untouched
+            # "No" to the large-read question: the list goes back
+            monkeypatch.setattr(crop_gui, "LARGE_PLANE_READ", 0)
+            monkeypatch.setattr(crop_gui, "_confirm", lambda *a: False)
+            panel.side_combo.setCurrentIndex(0 + 2)          # level 0
+            panel._on_side_level()
+            assert panel.side_combo.currentIndex() == 1 + 2
+            assert panel.side_exact_check.isChecked()
+            assert (ortho.side_level, ortho.side_exact) == (1, True)
+            monkeypatch.setattr(crop_gui, "_confirm", lambda *a: True)
+            # XY's list with Like XY: the side views take its level too
+            panel.side_combo.setCurrentIndex(0)
+            panel._on_side_level()
+            assert not panel.side_exact_check.isEnabled()
+            panel.level_combo.setCurrentIndex(2 + 1)         # level 2
+            panel.exact_check.setChecked(True)               # (its handler)
+            qtbot.waitUntil(lambda: built(xz) == built(yz) == (2,),
+                            timeout=3000)
+            assert built(xy) == (2,)
+            # "What to load" again: the side choice stays, and the
+            # dialog's estimate is told it
+            panel.side_combo.setCurrentIndex(1)              # Auto
+            panel._on_side_level()
+            told = []
+            monkeypatch.setattr(crop_gui.LoadDialog, "exec",
+                                lambda dialog: told.append(
+                                    dialog.side_level) or 1)
+            panel._change_what_to_load()
+            qtbot.wait(300)
+            assert told == [None] and ortho.side_level is None
+            assert panel.side_combo.currentIndex() == 1
+            # a large projection: "Use level k instead" sets XY's list and,
+            # as it is not Like XY, the side list as well
+            monkeypatch.setattr(crop_gui, "LARGE_PROJECTION_READ", 0)
+            monkeypatch.setattr(crop_gui, "_ask_projection",
+                                lambda parent, text, suggestion: n - 1)
+            panel.level_combo.setCurrentIndex(0 + 1)         # XY level 0
+            panel._on_level_2d()
+            panel.side_combo.setCurrentIndex(_side_row(0))   # side level 0
+            panel._on_side_level()
+            panel.projection_combo.setCurrentIndex(
+                panel.projection_combo.findData("max"))
+            panel.through_combo.setCurrentIndex(
+                panel.through_combo.findData("full"))
+            panel._on_projection()
+            qtbot.wait(200)
+            assert (ortho.level_2d, ortho.side_level) == (n - 1, n - 1)
+            assert panel.level_combo.currentData() == n - 1
+            assert panel.side_combo.currentData() == n - 1
+            assert panel._view_state["side"] == _side_row(n - 1)
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def _side_row(level: int) -> int:
+    """The XZ/YZ list's row of a level (Like XY and Auto come first)."""
+    return level + 2
 
 
 def test_channels_part_and_auto_contrast(tool_window, qtbot):
@@ -705,6 +769,281 @@ def test_drawing_tool_buttons(tool_window, qtbot):
             ortho.delete_selected_shapes()
             qtbot.wait(200)
             assert panel.boxes == [], panel.boxes
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_region_rectangle_sits_on_the_drawn_line(tool_window, qtbot):
+    """(0.24.0, the user's report: Select and Edit points showed a "weird
+    invisible shape" inside a region) A region's editable rectangle is the
+    region as cropped, where its solid line is; dragging one edge moves
+    only that edge of the region as drawn; a rotation is undone."""
+    from types import SimpleNamespace
+    from napari.layers.base._base_constants import ActionType
+    from volume_cropper import ortho_views as ov
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            ortho = panel.ortho
+            i = panel._new_box({"y": (5.3, 20.1), "x": (5.3, 20.1)})
+            panel._refresh(select=i)
+            qtbot.wait(200)
+            xy = ortho.views["XY"]
+            k = xy.shape_boxes.index(i)
+            cropped = ortho.box_ranges[i]
+            drawn = dict(panel.boxes[i].ranges)
+            assert cropped["x"] != drawn["x"]      # rounded outward here
+            corners = np.asarray(xy.shapes.data[k], dtype=float)[:, -2:]
+            assert np.allclose(corners, ov.rectangle(cropped, ("y", "x")))
+
+            def edit(new_corners):
+                shapes = list(xy.shapes.data)
+                shapes[k] = new_corners
+                ortho._syncing["shapes"] = True
+                xy.shapes.data = shapes
+                ortho._syncing["shapes"] = False
+                ortho._on_shapes(xy, SimpleNamespace(
+                    action=ActionType.CHANGED, data_indices=(k,)))
+                qtbot.wait(300)
+
+            # the right edge 3 um further right: only x's stop moves
+            moved = corners.copy()
+            moved[moved[:, 1] == moved[:, 1].max(), 1] += 3.0
+            edit(moved)
+            box = panel.boxes[i]
+            assert box.ranges["y"] == drawn["y"]
+            assert box.ranges["x"][0] == drawn["x"][0]
+            assert abs(box.ranges["x"][1] - (drawn["x"][1] + 3.0)) < 1e-9
+            # turned by 20 degrees: nothing changes, the rectangle is back
+            before = dict(box.ranges)
+            k = xy.shape_boxes.index(i)
+            corners = np.asarray(xy.shapes.data[k], dtype=float)[:, -2:]
+            centre = corners.mean(axis=0)
+            a = np.radians(20)
+            turn = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+            edit((corners - centre) @ turn.T + centre)
+            assert panel.boxes[i].ranges == before
+            k = xy.shape_boxes.index(i)
+            assert ov.is_axis_aligned(xy.shapes.data[k])
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_unused_shape_tools_do_nothing(tool_window, qtbot):
+    """(0.24.0, the user's report: "7 moves a weird box, L adds a line",
+    and the status bar listed keys that did nothing useful) On the "crop
+    regions" layers the keys of napari's unused shape tools do nothing, a
+    tool chosen another way is switched back, the status bar shows the
+    tool's own key list at its right (and, the user's wish, the position
+    under the mouse over XZ too), and a corner added to a region's
+    rectangle (napari then makes it a polygon) is undone."""
+    from napari.layers.base._base_constants import ActionType
+    from napari.layers.shapes._shapes_models import Polygon
+    from napari.settings import get_settings
+    from qtpy.QtCore import Qt
+    from volume_cropper import ortho_views as ov
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            ortho = panel.ortho
+            xy = ortho.views["XY"]
+            i = panel._new_box({"y": (5.0, 20.0), "x": (5.0, 20.0)})
+            panel._refresh(select=i)
+            qtbot.wait(200)
+            viewer.layers.selection.active = xy.shapes
+            keys = viewer.window._qt_viewer._key_map_handler
+            shortcuts = get_settings().shortcuts.shortcuts
+
+            def press(key):
+                keys.press_key(key)
+                keys.release_key(key)
+                qtbot.wait(50)
+
+            # the keys still in use work: R picks the rectangle tool
+            press(shortcuts["napari:activate_add_rectangle_mode"][0])
+            assert xy.shapes.mode == "add_rectangle"
+            # the unused ones do nothing (in all three 2D views)
+            regions = len(panel.boxes)
+            for action in ov.UNUSED_SHAPE_ACTIONS:
+                for key in shortcuts[action]:
+                    press(key)
+                    for name in ov.VIEWS_2D:
+                        assert ortho.views[name].shapes.mode == \
+                            "add_rectangle", (action, name)
+            assert len(panel.boxes) == regions      # Ctrl+V pasted nothing
+            # the same through the window's real key path (Qt, then vispy,
+            # then napari's on_key_press), which press_key above skips: there
+            # napari 0.9.2 failed on EVERY key press while a key was bound
+            # to "..." (Ellipsis), and the window closed (found by the
+            # visible check, 2026-12-03)
+            canvas = viewer.window._qt_viewer.canvas.native
+            ellipse_keys = [str(k) for k in
+                            shortcuts["napari:activate_add_ellipse_mode"]]
+            assert "E" in ellipse_keys
+            qtbot.keyClick(canvas, Qt.Key.Key_E)                 # blocked
+            qtbot.keyClick(canvas, Qt.Key.Key_V,                 # blocked
+                           Qt.KeyboardModifier.ControlModifier)
+            qtbot.wait(50)
+            assert xy.shapes.mode == "add_rectangle"
+            assert len(panel.boxes) == regions
+            qtbot.keyClick(canvas, Qt.Key.Key_S)                 # works
+            qtbot.wait(50)
+            assert xy.shapes.mode == "select"
+            qtbot.keyClick(canvas, Qt.Key.Key_R)                 # works
+            qtbot.wait(50)
+            assert xy.shapes.mode == "add_rectangle"
+            # a tool chosen in napari's own controls is switched back
+            xy.shapes.mode = "add_line"
+            assert xy.shapes.mode == "add_rectangle"
+            press(shortcuts["napari:activate_select_mode"][0])
+            assert xy.shapes.mode == "select"
+            xy.shapes.mode = "transform"
+            assert all(ortho.views[name].shapes.mode == "select"
+                       for name in ov.VIEWS_2D)
+            # the status bar: the tool's keys at its right, always;
+            # napari's own key list empty
+            bar = viewer.window._qt_window.statusBar()
+            assert ortho.keys_label.text() == ov.TOOL_HELP
+            assert ortho.keys_label.parent() is bar
+            assert xy.shapes.help == "" and viewer.help == ""
+            # a corner added to the region's rectangle, as napari's
+            # "insert vertex" tool does it: the region stays as it was
+            before = dict(panel.boxes[i].ranges)
+            k = xy.shape_boxes.index(i)
+            layer = xy.shapes
+            corners = layer._data_view.shapes[k].data
+            extra = (corners[0] + corners[1]) / 2 + np.array([0.0, -2.0])
+            with layer.events.set_data.blocker():
+                layer._data_view.edit(k, np.insert(corners, 1, extra, axis=0),
+                                      new_type=Polygon)
+            layer.events.data(value=layer.data, action=ActionType.CHANGED,
+                              data_indices=(k,), vertex_indices=((1,),))
+            qtbot.wait(300)
+            assert panel.boxes[i].ranges == before
+            k = xy.shape_boxes.index(i)
+            assert xy.shapes.shape_type[k] == "rectangle"
+            assert len(xy.shapes.data[k]) == 4
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_status_bar_positions_and_values(tool_window, qtbot):
+    """(0.24.0, the user's choice) With the mouse over XY, XZ or YZ, the
+    status bar shows all three positions (the unit once, at the end) and
+    each shown channel's value there, read from the level the view shows,
+    named when it is not level 0. The values are checked against the
+    file. napari's own XY status (which reads the active layer only) must
+    not replace the tool's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            ortho = panel.ortho
+            image = panel.image
+            labels = image.channel_labels or ["image"]
+
+            def check(name, want_level, shown=None):
+                """Point at the middle of a view; returns the status text.
+                shown = the channels expected in it (default: all)."""
+                view = ortho.views[name]
+                model = view.model
+                viewer.status = "Ready"
+                model.mouse_over_canvas = True
+                # (a move away first: pointing at the same spot as before
+                # sends no event, and the status is updated on moves only)
+                model.cursor.position = (0.0,) * len(model.dims.point)
+                model.cursor.position = tuple(model.dims.point)
+                qtbot.wait(300)      # (napari's thread would answer by then)
+                assert isinstance(viewer.status, dict), (name, viewer.status)
+                text = viewer.status["coordinates"]
+                assert text == ortho.status_text(view), (name, text)
+                assert all(f"{axis} " in text for axis in "zyx"), text
+                assert text.count(" µm") == 1, text       # once, at the end
+                channels = range(len(labels)) if shown is None else shown
+                layer = view.channel_layers[channels[0]]
+                level = layer.vc_levels[layer.data_level]
+                assert level == want_level, (name, level)
+                # the voxel under the mouse, from the file at that level
+                where = dict(zip(view.order, model.cursor.position))
+                lv = image.levels[level]
+                for c in channels:
+                    label = labels[c]
+                    index = tuple(
+                        c if axis == "c" else
+                        int(round((where[axis] - lv.translation[i])
+                                  / lv.scale[i]))
+                        for i, axis in enumerate(image.axis_names))
+                    expected = int(np.asarray(lv.array[index]))
+                    assert f"{label} {expected}" in text, (text, expected)
+                assert text.endswith(f" (level {level})") == (level != 0), \
+                    text
+                model.mouse_over_canvas = False
+                return text
+
+            for name in ("XZ", "YZ", "XY"):
+                text = check(name, 0)
+                assert " · " in text and "(level" not in text
+            ortho.set_2d_level(1, False)
+            qtbot.wait(300)
+            for name in ("XZ", "XY"):
+                check(name, 1)
+            # a hidden channel is left out
+            ortho.set_channel_visible(0, False)
+            qtbot.wait(300)
+            text = check("XY", 1, shown=[1, 2])
+            assert f"{labels[0]} " not in text.split(" · ")[1], text
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_projection_waits_for_a_depth(tool_window, qtbot):
+    """(0.24.0, the user's wish) Max or Mean projects nothing until a depth
+    is chosen ("choose depth…" first in the list); switching Max and Mean
+    keeps the depth; No projection resets it; picking "choose depth…"
+    again during a projection goes back to slices."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            ortho = panel.ortho
+            mode, depth = panel.projection_combo, panel.through_combo
+
+            def choose(combo, data):
+                combo.setCurrentIndex(combo.findData(data))
+                panel._on_projection()        # as the list's "activated"
+                qtbot.wait(100)
+
+            assert depth.currentIndex() == 0 and depth.currentData() is None
+            assert depth.currentText() == "choose depth…"
+            choose(mode, "max")
+            assert ortho.projection == "none"            # nothing yet
+            assert depth.isEnabled() and depth.currentIndex() == 0
+            choose(depth, "full")
+            assert (ortho.projection, ortho.project_through) == ("max", "full")
+            choose(mode, "mean")                         # the depth stays
+            assert (ortho.projection, ortho.project_through) == ("mean",
+                                                                 "full")
+            assert depth.currentData() == "full"
+            choose(depth, None)                          # "choose depth…"
+            assert ortho.projection == "none"
+            choose(depth, "slab")
+            assert (ortho.projection, ortho.project_through) == ("mean",
+                                                                 "slab")
+            choose(mode, "none")                         # depth reset
+            assert ortho.projection == "none"
+            assert depth.currentIndex() == 0 and not depth.isEnabled()
+            choose(mode, "max")                          # waits again
+            assert ortho.projection == "none"
         finally:
             viewer.close()
             qtbot.wait(300)

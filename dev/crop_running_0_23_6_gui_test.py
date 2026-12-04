@@ -4,10 +4,10 @@ of 0.23.5), on synthetic data only (the demo embryo image packed into an
 
 Usage: python crop_running_0_23_6_gui_test.py OUT_DIR   (a scratch folder: its outputs are replaced)
 Tests the folder in VC_TOOL (default: the tool folder this script is in). Checks:
-- the crop buttons say why when there is nothing to crop (no region,
-  none selected);
+- a crop says why when there is nothing to crop (no region; 0.24.0: no
+  region ticked in the crop window);
 - while a crop of a zipped image (.ozx) runs: Open... and "What to load..."
-  are off, the crop buttons too, Cancel is on;
+  are off, the two crop buttons too (0.24.0), Cancel is on;
 - opening another image and "What to load" are refused with the message
   "A crop is running", and the image stays the same;
 - the regions can still be edited during the crop (a new region), and
@@ -79,31 +79,33 @@ pump(2)
 w.open_image(ozx)
 pump(4)
 first = w.image
-w.out_edit.setText(str(OUT / "crops"))
+w.output_folder = str(OUT / "crops")
 
 # --- 1. Nothing to crop ------------------------------------------------------------------
 w.boxes = []
 w._refresh()
-w._crop(False)
+w.crop("zarr")
 check("no region: says so", told and told[-1][1].startswith(
     "Draw a crop region first"), str(told[-1:]))
 w.boxes = [vc.CropBox("whole", {a: first.extent(a) for a in "zyx"})]
 w._refresh()
 w.box_list.setCurrentRow(-1)
-w._crop(False)
-check("none selected: says so", told[-1][1].startswith(
-    "Select a region in the list first"), str(told[-1:]))
+# (0.24.0) the crop window with no region ticked
+w.start_crop(w.crop_request("zarr", regions=[]))
+check("none ticked: says so", told[-1][1].startswith(
+    "Tick a crop region first"), str(told[-1:]))
 told.clear()
 
 # --- 2. During a crop of the .ozx ---------------------------------------------------------
 w._refresh(select=0)
-w._crop(False)
+w.crop("zarr")
 pump(0.3)
 running = w._busy
 check("the crop is running (else the next checks mean nothing)", running)
 check("during the crop: Open and What to load off, Cancel on",
       not w.open_button.isEnabled() and not w.load_button.isEnabled()
-      and not w.crop_all_button.isEnabled() and w.cancel_button.isEnabled())
+      and not w.zarr_button.isEnabled() and not w.tiff_button.isEnabled()
+      and w.cancel_button.isEnabled())
 viewer.screenshot(str(OUT / "crop_running.png"), canvas_only=False)
 w.open_image(other)
 w._change_what_to_load()
@@ -118,7 +120,7 @@ while w._busy and time.time() < end:
 pump(0.5)
 crop = OUT / "crops" / "embryo_tissue_demo_whole.ozx"
 check("the crop finished, checked OK (its zip was not closed under it)",
-      crop.is_file() and "checked OK" in w.status.text() and not messages,
+      crop.is_file() and (bool(w.last_results) and not any(r.problems for r in w.last_results)) and not messages,
       w.status.text().replace("\n", " | ")[:200] + f" {messages}")
 
 # --- 3. Afterwards ------------------------------------------------------------------------

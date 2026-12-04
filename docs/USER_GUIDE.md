@@ -1,9 +1,9 @@
 ---
 title: "Volume Cropper"
-subtitle: "User guide, version 0.23.6 (beta)"
+subtitle: "User guide, version 0.24.0 (beta)"
 author: "Designed and tested by Matthew Benton (EMBL). The code and this guide
   were written entirely by Claude Opus 5.5 (Anthropic), effort level “xhigh”,
-  in Claude Code for Visual Studio Code, 21 October to 3 December 2026."
+  in Claude Code for Visual Studio Code, 21 October to 4 December 2026."
 lang: en
 ---
 
@@ -25,8 +25,8 @@ What it does for you:
   preview exactly what will be saved, in 2D and 3D;
 - writes each crop as a complete OME-Zarr (same chunks, compression and
   metadata as the source), checks it against the source, and records where
-  it came from (provenance); it can also save a region as a **TIFF for
-  Fiji**;
+  it came from (provenance); it can also save a region, or the whole
+  image, as a **TIFF for Fiji**;
 - crops in time too: a range of timepoints, or every n-th one;
 - also opens **TIFF, OME-TIFF and microscope files** (Leica LIF, Zeiss CZI,
   Nikon ND2, Olympus OIR): these are read into memory, and their crops are
@@ -171,8 +171,9 @@ it with `VOLUME_CROPPER_GL=egl bash <tool folder>/volume_cropper.sh` (or
 - **Pre-select channels:** add `--channels 0` (or e.g. `--channels 0,2`).
   Only these are ticked in the *What to load* dialog.
 - The launchers look for conda in the usual places and use the environment
-  `volume_cropper`. Another conda folder or environment name can be set with
-  the variables `VOLUME_CROPPER_CONDA` and `VOLUME_CROPPER_ENV`.
+  `volume_cropper`; without it they stop and say how to create it. Another
+  conda folder or environment name can be set with the variables
+  `VOLUME_CROPPER_CONDA` and `VOLUME_CROPPER_ENV`.
 
 **Plan B, by hand:** in Miniforge Prompt (Windows) or Terminal (Mac/Linux)
 type `conda activate volume_cropper`, then `cd ` (with a space), drag the
@@ -254,7 +255,8 @@ napari's plugin website (the napari hub): install it from the tool folder.
   selected in napari's layer list (several layers of the same size are the
   channels of one image), *Open Volume Cropper* an empty one, and *Use
   this window…* turns napari's window itself into Volume Cropper (after a
-  warning: its layers are replaced when an image is opened). The same is
+  warning: its layers are replaced when an image is opened, and napari's
+  2D/3D and grid buttons stay hidden until the window is closed). The same is
   in *Layers › Data › Crop selected layers…* and *File › IO Utilities ›
   Open in a new window*; *File › Open Sample › Volume Cropper* opens a
   small synthetic image.
@@ -292,18 +294,22 @@ to the tool folder.
    (top left), press **R** and drag a rectangle around one of the
    objects. A region
    `crop01` appears in all views.
-3. In the XZ view (bottom left), drag the region's edges to set its depth,
-   or type the numbers under *Crop regions*. Press **Finish region**.
-4. Under *Output*, choose a folder of your own (never inside the image).
-5. Press **Crop selected**. When it says "checked OK", press *Open last
-   crop in a new window* to look at the result.
+3. Press **Move view** (under *Crop regions*, or the key **Z**). The
+   region now has a dot in the middle of each edge. In the XZ view
+   (bottom left), drag its top and bottom edges to set its depth (over an
+   edge, the pointer turns into an arrow). Press **Finish region**.
+4. Under *Output*, press **Crop and save as OME-Zarr…**. In its window,
+   choose an **Output folder** of your own with *Browse…* (never inside the
+   image). `crop01` is ticked, with its size. Press **Crop**.
+5. When the line under the progress bar says "Done.", open the crop with
+   *Open…* to look at it.
 
 # Opening an image: what to load
 
 Over a network, **reading the data is what takes the time**, not showing
-it. So when you open an image (*Open…*, from the command line, or *Open last
-crop in a new window*), a dialog first shows what the image holds, read from
-its description in a second or two, and lets you choose what to read.
+it. So when you open an image (*Open…*, or from the command line), a
+dialog first shows what the image holds, read from its description in a
+second or two, and lets you choose what to read.
 
 ![The What to load dialog, here for the demo image.](images/load_dialog.png){width=65%}
 
@@ -315,12 +321,14 @@ its description in a second or two, and lets you choose what to read.
   shows what will be loaded: the range is widened slightly, to whole voxels
   of the coarsest resolution level used, so that all levels line up. *Whole
   image* and *Selected region* fill in the ranges.
-- **2D views.** *Auto* reads the resolution level that suits the zoom; a
-  level makes that the finest one read (less detail when zoomed in, less to
-  read). Note that a small region fills the views, so it is shown at a
-  finer level: limiting z saves reading, but a region small in every
-  direction may read as much as the whole image. The estimate shows this;
-  a coarser 2D level then makes opening faster.
+- **XY resolution.** *Auto* reads the resolution level that suits the
+  zoom; a level makes that the finest one read (less detail when zoomed
+  in, less to read). Note that a small region fills the views, so it is
+  shown at a finer level: limiting z saves reading, but a region small in
+  every direction may read as much as the whole image. The estimate shows
+  this; a coarser level then makes opening faster. The XZ and YZ views
+  show the level XY shows (*Like XY*, see *Seeing the data*), unless you
+  chose otherwise in the View part or in *Settings*.
 - **3D view.** *Off* by default, because it reads a whole volume. *Auto*
   picks a level that fits about 100 MB; each choice shows its size.
 - **Opening reads about …** estimates how much the views read when the
@@ -329,24 +337,25 @@ its description in a second or two, and lets you choose what to read.
 
 Press **Load**. While the views read, a **Loading…** box in the middle of
 the window says what is being read (the window cannot react meanwhile);
-it goes when the window is free again. If you chose a 2D level, the views
+it goes when the window is free again. If you chose a level, the views
 zoom in to it as the image opens: one voxel of that level per screen
 pixel, centred on the image (or the whole image, if it fits anyway).
-Under the image summary, the panel then says how much was
-read and how long it took. *What to load…* (next to *Open…*) brings the
+*What to load…* (next to *Open…*) brings the
 dialog back for the open image: your crop regions stay. **Crops are not
 limited to the loaded region**: they are always cut from the whole image,
 at full resolution, so a crop region may reach beyond what you loaded.
 Opening *another* image removes the crop regions, so if you have drawn
 some, Volume Cropper first offers to save them.
 
-**Your own starting choices.** *Settings… → Opening an image starts with*
-sets what the dialog starts with for every image you open:
+**Your own starting choices.** *Settings…*, tab *View*, *Opening an image
+starts with* sets what the dialog starts with for every image you open:
 
-- **2D resolution:** *Auto (from zoom)*, or *the finest level with voxels
+- **XY resolution:** *Auto (from zoom)*, or *the finest level with voxels
   of at least* a size in µm. A size rather than a level number, so that
   images from other microscopes or zooms open with about the same detail:
   level 2 of one image may be as fine as level 0 of another.
+- **XZ/YZ resolution:** *Like XY* (at first) or *Auto (from zoom)* (see
+  *Seeing the data*).
 - **3D view:** *Off*, *Auto*, or by voxel size in the same way.
 - **Channels shown:** all, or only the first.
 - **Ask 'What to load':** untick it to open images at once with these
@@ -425,7 +434,8 @@ for a file too large for that, convert it to OME-Zarr (for example with
 eubi-bridge) and open the OME-Zarr. Positions start at 0 µm (the
 microscope stage's coordinates are not used).
 
-**Crops of a file are TIFFs**, of the file's kind: a Fiji TIFF (`.tif`) for
+**Crops of a file are TIFFs** (*Crop and save as TIFF…*; the OME-Zarr
+button is greyed out), of the file's kind: a Fiji TIFF (`.tif`) for
 Fiji and plain TIFFs, an OME-TIFF (`.ome.tif`) for OME-TIFFs and microscope
 files, with the voxel size, frame interval, channel names and colours and
 the crop's record (in Fiji: *Image › Show Info*). Each is checked voxel by
@@ -480,48 +490,80 @@ lines show where the other views' planes cut it.
 
 - **Move around:** scroll to zoom, drag to pan. Hover over a 2D view and
   press **J** to move the other views to that point. Zoom and pan of the 2D
-  views are linked (*View → Link zoom/pan*), as in Fiji's Orthogonal Views.
+  views are linked, as in Fiji's Orthogonal Views (*Settings*, tab
+  *Window*: *Link zoom/pan of the 2D views*).
 - **Arrange:** drag the borders between the views (and between the views
   and the panel) to resize them; *Focus* in a view's title bar shows that
   view alone, *Show all* brings the four back. Drag the panel's border to
   the window edge to close it. napari's own layer list and layer controls
   (left of the views) are hidden at first, as the panel has the controls
-  you need; *View → napari's layer panels (left)* shows them.
+  you need; *Settings*, tab *Window*: *napari's layer panels (left)* shows
+  them.
+- **The status bar** (along the bottom of the window): over XY, XZ or YZ,
+  its left side shows where the pointer is on all three axes (and the
+  timepoint, in a time-lapse), and the value of each channel shown, e.g.
+  "z 396.6  y 500.0  x 563.9 µm · nuclei 812, membranes 95". The values
+  come from the resolution level on screen, as in napari, which is named
+  when it is not level 0; over a projection they are the projected values.
+  Its right side lists the keys for drawing (point at it for the whole
+  list in a narrow window).
 - **The panel** (right) has the parts *Image*, *View*, *Channels*, *Levels
-  (histogram)*, *Crop regions*, *Ranges (start, stop)*, *Autocropper
-  (experimental)* and *Output*. A click
-  on a part's title opens or closes it, and parts stay as you left them. On
-  a small screen the panel scrolls; the mouse wheel scrolls it without
-  changing the number fields it passes (click into a field to change it
-  with the wheel).
+  (histogram)*, *Crop regions*, *Autocropper (experimental)* and *Output*.
+  A click on a part's title opens or closes it, and parts stay as you left
+  them. On a small screen the panel scrolls; the mouse wheel scrolls it
+  without changing the number fields it passes (click into a field to
+  change it with the wheel). Pointing at a control shows a short tip.
 - **Settings…** (top right of the panel) keeps your own choices between
-  sessions (for you only, never in the tool folder): which parts are
-  open, *Compress TIFFs*, *Link zoom/pan*, *exact level*, napari's layer
-  panels, the memory cache, whether Volume Cropper's own helper layers
-  (region lines, crosshairs, preview, shading) are listed in napari's layer
-  list (by default they are not: it shows your image channels and *crop
-  regions*), what **opening an image** starts with (see *Opening an image*),
-  and what the **Autocropper** and **View** start with in a new window (the
-  Autocropper's threshold method, *Dim parts too*, margin, *Moving region*,
-  *Outline* and its kind, what a seed finds, *Split*; slice planes,
-  blacked-out voxels, outlines in 3D, crosshairs, crop regions, × marks,
-  preview, and the Levels histogram's source, *log* and *zoom to min–max*). A window with an image open keeps
-  what you chose in it. Only what you change from the built-in choices is
-  kept, so later versions' new defaults reach you where you have not
-  chosen otherwise.
+  sessions (for you only, never in the tool folder), in four tabs:
+  - **Window:** the memory cache (see *Seeing the data*); for all open
+    windows at once, *Link zoom/pan of the 2D views*, *napari's layer
+    panels (left)*, whether Volume Cropper's own helper layers (region
+    lines, crosshairs, preview, shading) are listed in napari's layer list
+    (by default they are not: it shows your image channels and *crop
+    regions*), and *Show the Ranges part* (see *Crop regions*); and which
+    parts of the panel are open.
+  - **View:** what **opening an image** starts with (see *Opening an
+    image*), whether *exact level* is ticked at first, and what the View
+    part starts with in a new window (slice planes, blacked-out voxels,
+    outlines in 3D, crosshairs, crop regions, × marks, preview, and the
+    Levels histogram's source, *log* and *zoom to min–max*).
+  - **Autocropper:** what it starts with in a new window (threshold method,
+    *Dim parts too*, margin, *Moving region*, *Outline* and its kind, what
+    a seed finds, *Split*).
+  - **Crop windows:** what the two crop windows start with (see
+    *Cropping*): the output folder, the TIFF resolution and *Compress
+    TIFFs (zstd)*.
 
-![The Settings dialog: on the left what a new window and opening an image start with, and the panel's parts; on the right the Autocropper's and the View part's starting choices.](images/settings.png){width=80%}
+  The *Window* tab's choices apply to every open window when you press
+  OK. For the others, a window with an image open keeps what you chose in
+  it. Only what you change from the built-in choices is kept, so later
+  versions' new defaults reach you where you have not chosen otherwise.
+
+![The Settings dialog, tab *Window*: the memory cache, the choices for all open windows, and the panel's parts.](images/settings.png){width=60%}
 
 ## Seeing the data
 
 - **Resolution levels.** An OME-Zarr image holds several copies of the data
   at decreasing resolution (a *pyramid*). Each view's title shows the level
-  on screen, e.g. "XY · level 1 (2.03 µm)". *2D resolution: Auto* lets
-  napari choose from the zoom; choosing a level makes it the finest shown,
-  and *exact level* forces it at every zoom (slow when zoomed out, so the
-  tool asks first if a plane would read more than 500 MB). The views show a
-  coarse level when zoomed out, but **crops always contain the full
-  resolution**.
+  on screen, e.g. "XY · level 1 (2.03 µm)". The View part has two lists,
+  each level listed with its voxel size on all three axes (z × y × x, e.g.
+  "level 3 (16 × 2.03 × 2.03 µm)"), so that a level with about equal sides
+  is easy to spot:
+  - **XY resolution:** *Auto* lets napari choose from the zoom; choosing a
+    level makes it the finest shown.
+  - **XZ/YZ resolution:** *Like XY* (at first) shows the level XY shows,
+    also when zooming changes it; *Auto (from zoom)* lets napari choose for
+    each side view, or choose a level. *Like XY* keeps the side views from
+    reading much more than XY: their voxels are usually much larger in z,
+    so napari's own choice is often a much finer level, which can mean
+    reading many times as much. The list says which level is in use, e.g.
+    "Like XY (level 3)".
+
+  With a level chosen, *exact level* beside it forces that level at every
+  zoom (slow when zoomed out, so the tool asks first if a plane would read
+  more than 500 MB). An image with a single z plane shows only XY, so its
+  XZ/YZ list is greyed out. The views show a coarse level when zoomed out,
+  but **crops always contain the full resolution**.
 - **3D view.** Off when an image opens (unless chosen in *What to load*);
   tick *3D view* to see it. *Auto* uses the finest level at which the
   loaded region, with the channels shown, fits about 100 MB; it follows
@@ -540,11 +582,11 @@ lines show where the other views' planes cut it.
   yellow, inferno or viridis, as Fiji's *Image › Lookup Tables*). A hidden
   channel is not read at all,
   which saves memory and time. A click on a row chooses that channel for
-  the *Levels* histogram. Which channels are **saved** in a crop is set per
-  crop region, under *Output*. An image with a single channel stored
-  without a channel axis (z, y and x only) has one row.
+  the *Levels* histogram. Which channels are **saved** is chosen when you
+  crop, in the crop window (see *Cropping*). An image with a single channel
+  stored without a channel axis (z, y and x only) has one row.
 
-![The Channels and Levels parts: the channels' tick boxes and colours; the histogram of the chosen channel (here zoomed to min–max) with its contrast lines (white), gamma (dashed), the brightness mapping (yellow), the numbers below, and auto-contrast.](images/levels.png){width=55%}
+![The Channels and Levels parts: the channels' tick boxes and colours; the histogram of the chosen channel (here zoomed to min–max) with its contrast lines (white), gamma (dashed) and the brightness mapping (yellow), and auto-contrast.](images/levels.png){width=55%}
 
 - **Levels (histogram)** (a part of the panel): the histogram of one
   channel, with its values along the bottom and the counts up the side
@@ -561,8 +603,7 @@ lines show where the other views' planes cut it.
     bright voxels squeeze everything else to the left). The axis follows
     when you let go of a line or type a value; to go further than the room
     shown, drag a line to the edge, let go and drag again. The room never
-    reaches beyond the data. The numbers below the histogram still count
-    all the voxels.
+    reaches beyond the data.
   - **Gamma:** the dashed line marks the value shown at half brightness;
     drag it to brighten (left) or darken (right) the dim values,
     double-click it for 1, or type it (0.2 to 2). Gamma changes only the
@@ -570,16 +611,14 @@ lines show where the other views' planes cut it.
   - **Auto-contrast:** *once* sets min and max from what the XY view shows;
     *continuous* keeps doing so at every slice; *reset* goes back to the
     contrast the channel had when the image opened.
-  - Pointing at the histogram gives a bin's values and how many voxels it
-    holds; below it are the data's minimum, maximum and mean, the share of
-    voxels at the maximum (a sign of saturation), and the shares below and
-    above the limits.
-- **Memory cache.** Data already read are kept in memory up to this size,
-  so showing a channel again, going back to a place or switching the 3D
-  view on again reads nothing. Choose the size in GB (it is remembered;
-  0 switches the cache off); the line next to it shows how much is used,
-  and *Clear cache* frees it. A larger cache helps most over a slow
-  network.
+  - Pointing at the histogram shows a small tip at the pointer: that bin's
+    values and how many voxels it holds; pointing at a line, its name.
+- **Memory cache** (*Settings*, tab *Window*). Data already read are kept
+  in memory up to this size, so showing a channel again, going back to a
+  place or switching the 3D view on again reads nothing. Choose the size in
+  GB (it is remembered; 0 switches the cache off); the line next to it
+  shows how much is used, and *Clear cache* frees it. A larger cache helps
+  most over a slow network.
 - **Show: crosshairs, crop regions, × marks.** Untick to hide the
   crosshair lines, the crop regions in all views, or the × marks of the
   selected region (see *Lines in the 2D views*), when the views get
@@ -587,7 +626,10 @@ lines show where the other views' planes cut it.
   or edit them. To hide single regions, untick them in the list (see
   *Crop regions*).
 - **2D projection.** *Max (MIP)* or *Mean*: XY projects along z, XZ along
-  y, YZ along x. Choose what to project through:
+  y, YZ along x. The list beside it starts at *choose depth…*: nothing is
+  projected (and nothing read for it) until you choose what to project
+  through. Switching between *Max* and *Mean* keeps that choice; *No
+  projection* sets it back to *choose depth…*. The depths:
   - *whole depth* (of the loaded region);
   - *selected region*: only through the selected crop region's range;
   - *slab around the slice*: a thickness you choose, centred on each
@@ -628,11 +670,13 @@ starts a region and switches on the polygon tool. Then, in any 2D view:
 | **Shift+P** | a lasso (freehand) |
 | **R** | a rectangle: the region's range in that view (a plain box) |
 
-The tools are also buttons under *Crop regions*: **Move view** (pan and
-zoom; drawing stops), **Rectangle**, **Polygon**, **Lasso**, **Select**
-(move, resize or delete shapes) and **Edit points**; the button of the
-tool in use stays pressed.
-XY sets y and x, XZ sets z and x, YZ sets y and z. **Finish region**
+The tools are also buttons under *Crop regions*: **Move view** (**Z**: pan
+and zoom; drawing stops), **Rectangle**, **Polygon**, **Lasso**,
+**Select** (**S**: move, resize or delete shapes) and **Edit points**
+(**D**); the button of the tool in use stays pressed. The status bar lists
+these keys. napari's other shape tools (ellipses, lines, paths and their
+keys) do nothing here, as a crop region is always a box shaped by
+polygons. XY sets y and x, XZ sets z and x, YZ sets y and z. **Finish region**
 switches the tool off and selects no region. Everything you draw goes
 into the **selected region**; with none selected, drawing starts a new
 one. To change a region later, click it in the list; to select none,
@@ -719,10 +763,15 @@ that the usual microscopy LUTs do not use, and that stay distinct for
 colour-blind viewers. Click a colour to
 change it; *opacity* sets how strongly the colours cover the image.
 
-**Editing.** Press **5** (select shapes) to move or resize a region's
-rectangle, or the polygon on the slice you see, and **4** to drag single
-points of a polygon; the **Delete** key removes the selected shape: a
-polygon removes just that polygon, a rectangle the whole region. The
+**Editing.** The quickest way to change a region's size or place is to
+drag its edges with *Move view* (see *Changing a region in the 2D views*
+below). Press **S** (*Select*) to move or resize a region's rectangle, or
+the polygon on the slice you see, and **D** (*Edit points*) to drag single
+points of a polygon (**I** and **X** add and remove a point). A region's
+rectangle lies on its solid line, the region as it will be cropped, and
+cannot be turned: a turned rectangle springs back. The **Delete** key (or
+*Delete shape*) removes the selected shape: a polygon removes just that
+polygon, a rectangle the whole region. The
 polygon list shows the selected region's polygons with a generic name and
 their slice, e.g. "xy2 · z = 40.0 µm": per view xy1, xy2, … in slice order
 (the same names label the polygons in the views), and xyP1, … for
@@ -731,32 +780,37 @@ selected* removes it. **Several at once:** in the region list and the
 polygon list, Ctrl+click, Shift+click and Ctrl+A select several; *Delete*
 (regions), *Delete selected* (polygons) or the Delete key then removes
 them all (for several regions the panel asks first). The region clicked
-last is the selected one (in bold). The number fields under *Ranges
-(start, stop)* set the
-start and stop per axis in µm (time in timepoint numbers, see *Time-lapse
-images*); the *here* buttons take the crosshair position. *Rename…* and
-*Delete* (buttons) act on the selected region. *Channels to crop* (under
-*Output*) chooses the channels saved for it.
+last is the selected one (in bold). *Rename…* and *Delete* (buttons) act
+on the selected region.
+
+**Typing the numbers.** To set a region's start and stop exactly, tick
+*Show the Ranges part* in *Settings* (tab *Window*). The part *Ranges
+(start, stop)* then appears under the region list, with number fields for
+the start and stop per axis in µm (time in timepoint numbers, see
+*Time-lapse images*); the *here* buttons take the crosshair position. It is
+hidden at first, as dragging the edges does the same for most work.
 
 **Undo and redo.** *Undo* and *Redo* (under the region list), or Ctrl+Z
 and Ctrl+Shift+Z (or Ctrl+Y), undo and redo every change to the crop
-regions: drawing, editing and deleting shapes or regions, dragging in 3D,
-nudging, typed ranges, renaming, the channels to crop, and the
+regions: drawing, editing and deleting shapes or regions, dragging in 2D
+and 3D (one step per drag), nudging, typed ranges, renaming, and the
 Autocropper's fits. The last 50 changes are kept, until another image
 opens. (In a number field being typed in, Ctrl+Z undoes the typing.)
 
 **Showing and hiding regions.** Each region in the list has a tick box:
 untick it to hide that region in all views (its lines, name and 3D frame),
 for example when regions overlap. A hidden region cannot be moved by
-mistake, and it is still cropped by *Crop all*; tick it again to see or
+mistake, and the crop windows still list it, so it can still be cropped;
+tick it again to see or
 edit it. *Show: crop regions* (under *View*) hides or shows all of them at
 once.
 
-**Below the fields** the panel shows the region as it will be cropped and
-the size of the result, for example "64 × 152 × 128 voxels, 5.0 MB; levels
-0–1", then the shape (polygons and silhouettes, margin) and any warning.
-The region is enlarged by at most one voxel of the coarsest level kept, so
-that all levels line up exactly.
+**As it will be cropped.** The solid line is the region as it will be
+cropped: enlarged by at most one voxel of the coarsest level kept, so that
+all levels line up exactly. The crop windows list each region's size (see
+*Cropping*). **Warnings** appear under the region list when there are any:
+a region that cannot be cropped (and why), polygons in two views that do
+not meet, or outlines per timepoint that will make a crop slow.
 
 **Checking in 3D.** *Blacked-out voxels (3D)* sets how the voxels of the
 selected region that will be set to 0 are shown: *show normally*, *dim*,
@@ -765,6 +819,29 @@ selected region that will be set to 0 are shown: *show normally*, *dim*,
 *Outlines in 3D* (see *Seeing the data*) shows each region's shape as a
 see-through surface beside it.
 
+**Changing a region in the 2D views.** With *Move view* (**Z**), the
+selected region's rectangle in XY, XZ and YZ has a dot in the middle of
+each edge and a white diamond in its centre, in the region's colour. Over
+them the pointer shows what a press would grab: a resize arrow over an
+edge or a corner, a cross of arrows over the centre.
+
+- Press **anywhere along an edge** and drag to move that edge; press on a
+  **corner** to move its two edges; press on the **centre diamond** to move
+  the whole region in that view's two directions (its size stays). Only
+  those values change: the region keeps exactly the values you did not
+  drag.
+- **Shift** while dragging moves the opposite edge too (the region grows or
+  shrinks about its centre); **Ctrl** rounds to round steps (about 1 % of
+  the image), as in 3D.
+- The view does not pan while you drag, and the other views (and 3D)
+  follow at once. A press away from the region pans as usual. *Undo* takes
+  a whole drag back in one step.
+- With *Rectangle*, *Polygon* or *Lasso* the dots are hidden and those tools
+  draw; with *Select* napari's own frame shows instead. While seeds or gap
+  lines are being added (*Autocropper*), the dots are hidden too.
+
+![The selected region in the XZ view with Move view: a dot in the middle of each edge and the centre diamond. Dragging an edge sets the region's depth.](images/region_2d.png){width=55%}
+
 **Changing a region in the 3D view.** The selected region shows seven dots
 in 3D: one in the middle of each face of its frame, and one in its centre.
 
@@ -772,7 +849,8 @@ in 3D: one in the middle of each face of its frame, and one in its centre.
   **centre dot** to move the whole region (across the screen, as you see
   it). The view does not turn while you drag; elsewhere the mouse turns it
   as before. The 2D views and the numbers follow at once; the polygons,
-  shading and preview when you let go.
+  shading and preview when you let go. Pointing at the 3D view shows a
+  short reminder of this.
 - **Shift** while dragging a face moves the opposite face too (the region
   grows or shrinks about its centre); **Ctrl** snaps to round steps (about
   1 % of the image, in steps of 1, 2 or 5).
@@ -785,9 +863,10 @@ in 3D: one in the middle of each face of its frame, and one in its centre.
 
 ![The selected region in the 3D view with its seven dots (faces and centre), and the shape its polygons make as a see-through surface.](images/region_3d.png){width=55%}
 
-**Saving regions.** *Save regions…* (under *Output*) writes a CSV file (a
-"boxes file": one row per region, ranges in µm, channels, polygons), which
-*Load regions…*, the notebook and the command line read again. A region
+**Saving regions.** *Save regions…* (next to *Load regions…*, under the
+region list) writes a CSV file (a "boxes file": one row per region, ranges
+in µm, channels, polygons), which *Load regions…*, the notebook and the
+command line read again. A region
 that moves over time (see *Autocropper*) also has its `track` there, and
 its outlines per timepoint go into a file next to the CSV
 (`<file>_outlines_per_timepoint.json`): keep the two together. *Load regions…* fits each
@@ -796,7 +875,11 @@ to add the file's regions to them or to replace them.
 
 The file can also be written or changed in Excel: one row per region, with
 the columns `name`, `z_start_um`, `z_stop_um`, `y_start_um`, … and
-`channels` (`all`, or e.g. `0;2`). Leave both cells of an axis empty to
+`channels` (`all`, or e.g. `0;2`). The `channels` column is for the
+notebook and the command line, which can keep other channels for each
+region; in the window, the crop window's channels apply to every region of
+a crop. Regions drawn in the window are saved with `all`; a loaded file's
+`channels` are saved back as they were. Leave both cells of an axis empty to
 keep the whole axis. Excel's own CSV formats (with semicolons or decimal
 commas) are fine. Polygons are in columns such as `outline_y_x`, as points
 `y x; y x; …` in µm, each polygon with its slice in front (`z=10: …`; a
@@ -809,39 +892,66 @@ lower case.
 
 # Cropping
 
-Under *Output*:
+The *Output* part has two buttons, each opening a **crop window**:
 
-- **Output folder:** a folder of your own. It must not lie inside the
-  source image.
-- **Channels to crop:** the channels saved for the selected region.
+- **Crop and save as OME-Zarr…**: an OME-Zarr crop of each region (only for
+  an OME-Zarr image; for an image read from a file the button is greyed
+  out, as its crops are TIFFs);
+- **Crop and save as TIFF…**: a TIFF of each region, or of the whole image
+  (see *A TIFF for Fiji* below).
+
+![The crop window for OME-Zarr crops: the output folder, the channels, the crop regions with their sizes, and the total.](images/crop_window_zarr.png){width=60%}
+
+A crop window has:
+
+- **Output folder** (with *Browse…*): a folder of your own. It must not lie
+  inside the source image. It starts with the folder you used last in this
+  window, otherwise with the one set in *Settings* (tab *Crop windows*); if
+  it is empty, *Crop* asks for one.
+- **Channels:** one tick per channel, all ticked at first. The channels
+  ticked are saved for every region of this crop.
+- **Crop regions:** one tick per region, with its size as it will be
+  cropped, e.g. "crop01: 64 × 152 × 128 voxels, 5.0 MB" (and its
+  timepoints, in a time-lapse). For an OME-Zarr crop the size includes
+  the smaller resolution levels it keeps (see below), so it is larger than
+  the same region's TIFF. The regions selected in the panel's list
+  are ticked at first, all of them if none is selected. *Select all* and
+  *Select none* tick or untick them all. A region that cannot be cropped
+  is listed greyed out, with the reason.
 - **Overwrite earlier crops:** replaces a crop of the same name, but only
-  one that this tool wrote.
-- **Compress TIFFs (zstd):** see *A TIFF for Fiji* below.
+  one that this tool wrote. It is never ticked at first.
+- the **total** size to be written (before compression), and **Crop** and
+  **Close**.
+
+**Crop** checks first: a region and a channel must be ticked, and a crop
+of the same name must not exist already (unless *Overwrite* is ticked). If
+something is wrong, a message says what, and the window stays open. If the
+output drive may not have enough free space, you are asked first. Then the
+window closes and the crops start: the progress bar under *Output* and the
+line below it show how much has been written (all regions together), the
+speed, and about how long is left. When they are done, the line says
+"Done." and lists each file with the time it took.
 
 A crop keeps the image's resolution levels while it is at least 64 voxels
 along its longest axis, and keeps its place in µm (its "translation"), so
 it overlays the full image when both are opened in napari. (The notebook
 and the command line can change both.)
 
-*Crop selected* or *Crop all* writes
-`<output folder>/<image>_<region>.zarr` (`.ozx` for a zipped image), in
-the image's OME-Zarr version (0.4, 0.5 or 0.6; the panel's image summary
-names it). A crop of a 0.4 image
-consists of one file per chunk, so it has many more files than a crop of
-a 0.5 image, which groups the chunks into shards.
-If the output drive may not have enough free space, you are asked first.
-While it works, the progress bar and the line below it show how much has
-been written (all regions together), the speed, and about how long is
-left.
+An OME-Zarr crop is written as `<output folder>/<image>_<region>.zarr`
+(`.ozx` for a zipped image), in the image's OME-Zarr version (0.4, 0.5 or
+0.6; the panel's image summary names it). A crop of a 0.4 image consists
+of one file per chunk, so it has many more files than a crop of a 0.5
+image, which groups the chunks into shards.
 **Cancel** stops after the parts being written (the button says
 *Stopping…*; with large images this can take a minute). The crop being
 written is then incomplete: crop it again with *Overwrite earlier crops*
 to replace it.
-Each crop is then checked against the source ("checked OK"): the position
+Each crop is checked against the source when it is written: the position
 and voxel size of every level, the format, and the voxels of a few sample
 blocks per level (a spot check, not every voxel). The result is stored in
-the crop's record. If the check fails, the crop is kept and a message says
-what differs; please report it (see *Getting help*). Blocks
+the crop's record. If the check fails, the crop is kept, the line says
+"CHECK FAILED" and a message says what differs; please report it (see
+*Getting help*). Blocks
 that lie entirely outside the outlines are not written at all (they read as
 0), so masked crops also take less space. The crop's metadata record the
 source, the region, its polygons, and the software version; a crop of a
@@ -849,43 +959,65 @@ crop keeps the whole chain back to the original image. The OME metadata are
 written last, so an interrupted crop is recognisable (it has none) and can
 be replaced with *Overwrite*.
 
-*Open last crop in a new window* opens the result in a second, complete
-Volume Cropper window, to check it or to crop it further.
+To look at a crop, or to crop it further, open it with *Open…* like any
+image.
 
 ## A TIFF for Fiji
 
-**Save as TIFF…** saves the selected region straight to a TIFF, without an
-OME-Zarr crop, at the **TIFF resolution** chosen above the button: *full
-resolution* or a pyramid level (each listed with its voxel size; a coarser
-level is 4 to 8 times smaller). It writes
-`<output folder>/<image>_<region>_level<k>.tif` and checks it against the
-image. Outlines, *Channels to crop* and every n-th timepoint apply as for a
-crop. Fiji opens it with *File › Open*, calibrated: voxel size, z spacing,
-frame interval, the region's position (Fiji's measurements give the same
-µm coordinates as napari), channel names, colours and display ranges; the
-crop's record is in *Image › Show Info*. For an image read from a file the
-crop is a TIFF anyway, so the button is not shown there.
+**Crop and save as TIFF…** saves regions straight to TIFFs, without an
+OME-Zarr crop. Its window is the OME-Zarr one with three additions:
 
-**Compress TIFFs (zstd)** makes lossless, smaller TIFFs (about half the
-size on test data). Fiji then opens them through Bio-Formats: a compressed
+- **Whole image** at the top of the list: the whole image as far as it is
+  loaded (*Whole image (the part loaded)* when *What to load* read only a
+  part). It is ticked at first when there are no crop regions, so a TIFF
+  of the whole image needs no region at all.
+- **Resolution** (for an OME-Zarr image): *full resolution* or a pyramid
+  level, each listed with its voxel size (z × y × x); a coarser level is 4
+  to 8 times smaller. A small region that has fewer levels is saved at its
+  coarsest (the result line says so). The list starts as set in *Settings*
+  (tab *Crop windows*: full resolution, or the finest level with voxels of
+  at least a size you choose).
+- **Compress (zstd)**: lossless, smaller TIFFs (see below). It starts as
+  set in *Settings*; for an image read from a file, as that file is.
+
+From an OME-Zarr image it writes
+`<output folder>/<image>_<region>_level<k>.tif` (the whole image as
+`<image>_whole_image_level<k>.tif`) and checks it against the image. From
+an image read from a file, the crop is itself the TIFF, at full
+resolution, of the file's kind: `<image>_<region>.tif` or `.ome.tif` (see
+*Other files*). Outlines, the channels ticked and every n-th timepoint
+apply as for an OME-Zarr crop. Fiji opens it with *File › Open*,
+calibrated: voxel size, z spacing, frame interval, the region's position
+(Fiji's measurements give the same µm coordinates as napari), channel
+names, colours and display ranges; the crop's record is in *Image › Show
+Info*. ilastik reads these TIFFs too.
+
+![The crop window for TIFFs: the whole image and the crop regions, the resolution with its voxel size, and Compress (zstd).](images/crop_window_tiff.png){width=60%}
+
+**Compress (zstd)** makes lossless, smaller TIFFs (about half the size on
+test data; each pixel is stored as its difference to its neighbour, which
+compresses well). Fiji then opens them through Bio-Formats: a compressed
 Fiji `.tif` shows the Bio-Formats dialog (press OK), and an `.ome.tif`
-always goes through Bio-Formats. TIFFs over 4 GB are asked about first;
-Fiji reads them, other programs may not read them fully.
+always goes through Bio-Formats. TIFFs over 4 GB are asked about first:
+they use ImageJ's own layout for large files, which Fiji reads with *File ›
+Open*; other programs may show only the first plane.
 
 # Time-lapse images
 
 **Experimental.** Time-lapse support is new. Check your first crops
-before relying on them: the timepoints kept (open the crop with *Open last
-crop in a new window*), its position, and that the object stays inside
-the region at every timepoint.
+before relying on them: the timepoints kept (open the crop with
+*Open…*), its position, and that the object stays inside the region at
+every timepoint.
 
 All four views share one time slider. *What to load* can load only some
 timepoints (a range, from and to), which makes opening and moving faster.
 
 - **A range of timepoints:** a crop region covers all timepoints unless
-  you set its *t* fields (under *Ranges*). They count timepoints 1, 2, 3 …
-  like Fiji's frames, with the time beside them; the panel then shows e.g.
-  "t 2–8 (15–105 min)". (napari's own time slider counts from 0.)
+  you set its *t* fields, in the *Ranges* part (tick *Show the Ranges part*
+  in *Settings*, tab *Window*). They count timepoints 1, 2, 3 … like Fiji's
+  frames, with the time beside them, e.g. "3 (60 min)"; the crop windows
+  list how many timepoints each crop keeps. (napari's own time slider
+  counts from 0; the status bar counts from 1, as the fields do.)
 - **Every n-th timepoint:** *every n* in the *t* row keeps timepoints
   first, first + n, … of the range; the crop's frame interval is then n
   times the image's, so Fiji and napari show the right times. A region's
@@ -944,7 +1076,8 @@ change it.
 seconds.
 
 - **Fit region to object:** with a region selected, it searches inside it
-  and shrinks it to the object; with none selected, it searches the loaded
+  and shrinks it to the object (plus the margin, never larger than the
+  region was); with none selected, it searches the loaded
   image and adds a new region `object01`, `object02` … The object is the
   piece with the most signal (not hot pixels, not a smaller or dimmer
   object), if it stands clearly above the background; the panel says
@@ -996,7 +1129,8 @@ seconds.
   splits again, with the lines as they are now, the objects of the last
   *Fit to seeds* that a line crosses. It is quick (the objects are not
   searched again) and updates their regions in place; *Undo fit* gives
-  them back.
+  them back. After adding, moving or removing seeds, use *Fit to seeds*
+  again instead.
 - **The seeds** are white until a fit, then in the colour of the region
   they gave, in the 2D views and in 3D. A seed whose region moves follows
   it through time; it is faded where its object was not followed. The
@@ -1018,7 +1152,9 @@ object drifts or grows).
 
 **Outlines.** With **Outline** ticked, a fitted region also gets the
 object's outline, plus the margin: the voxels outside it are 0 in the
-crop, as with drawn polygons. Its menu chooses how:
+crop, as with drawn polygons, and it can be edited like those. It replaces
+the region's own polygons (*Undo fit* gives them back). Its menu chooses
+how:
 
 - **silhouettes (XY, XZ, YZ)**: the object's outline seen in each view,
   each reaching through the region's depth (three polygons, quick to
@@ -1043,7 +1179,7 @@ timepoint are slower on large data** (the panel warns): each timepoint's
 outline is made during the search, and the crop shapes every timepoint on
 its own.
 
-![The Autocropper on a synthetic time-lapse: an embryo's trunk and tail that drifts and turns over 12 timepoints, with a gastruloid beside it. The region moves with the embryo and has its own outline at each timepoint, here at the last one (dashed, in XY, YZ and XZ). The panel shows the warning, what the fit found, and the region's plan: it moves, and has outlines at 12 of 12 timepoints.](images/autocropper_moving.jpg)
+![The Autocropper on a synthetic time-lapse: an embryo's trunk and tail that drifts and turns over 12 timepoints, with a gastruloid beside it. The region moves with the embryo and has its own outline at each timepoint, here at the last one (dashed, in XY, YZ and XZ). The panel shows what the fit found, and the region list marks the region as moving.](images/autocropper_moving.jpg)
 
 # Large crops: notebook and command line
 
@@ -1071,20 +1207,26 @@ and *Save regions…*, then either:
   timepoint, are cropped there too.
 
 Use the paths as that computer sees them (e.g. Linux paths instead of drive
-letters). Outlines in the CSV are applied there too.
+letters). Outlines in the CSV are applied there too, and so is its
+`channels` column, which can keep other channels for each region (see
+*Saving regions*).
 
 # If something goes wrong
 
 | What you see | What to do |
 |---|---|
 | "Could not find conda" | Use plan B, or set `VOLUME_CROPPER_CONDA` to your conda folder. |
+| "The conda environment "volume_cropper" was not found" | Create it once (see *Installing it*; the message shows the command). Since 0.24.0 the launchers use no other environment in its place. If yours has another name, set `VOLUME_CROPPER_ENV` to that name. |
+| "No module named …" (e.g. matplotlib) when the window starts | The tool was started in an environment not made for it, or in one from before a package was added: update the tool's environment with the `conda env update` command in *Installing it*. |
 | "Could not activate the conda environment" | The environment was not created completely: run the `conda env create` command again and look for an error at its end. |
 | `conda env create` stops with an error | Check the network connection and the free disk space (about 3 GB), then run it again. If it says that the environment exists already, remove it first: `conda env remove -n volume_cropper`. |
 | An image is refused: it "names other files", names a file "outside the experiment's folder" or "outside its folder", or has an axis Volume Cropper does not accept | A safety rule (0.23.0): a file that names files elsewhere could make Volume Cropper read them, or make Windows connect to another computer and send it your login. Keep all the files of a multi-file image or a Leica experiment together in its folder; for anything else, ask whoever made the file. |
 | The tool folder or an image "does not exist" or cannot be found | Check the path. If it is on a network drive, the drive may not be connected: open it in File Explorer (Windows) or connect it in Finder (Mac), then try again. |
-| "… already exists" when cropping | A crop of this region is in the output folder already. Tick *Overwrite earlier crops* to replace it, or rename the region. |
+| "… already exists" when cropping | A crop of this region is in the output folder already. Tick *Overwrite earlier crops* in the crop window to replace it, or rename the region. |
+| *Crop* in a crop window is greyed out | Tick at least one crop region (or *Whole image*) and one channel: the line above *Crop* says which is missing. |
+| *Crop and save as OME-Zarr…* is greyed out | The image was read from a file (TIFF or a microscope file), whose crops are TIFFs: use *Crop and save as TIFF…*. Both buttons are also off while a crop is being written. |
 | "… would be saved under the same file name" | Two crop regions have names that become the same file name (spaces, punctuation and upper/lower case don't count). Rename one of them. |
-| The 3D view stays empty | It shows nothing until *3D view* is ticked and its volume has been read (watch the line under the image summary). On a remote desktop, try starting with `VOLUME_CROPPER_GL=egl` (see *Linux*). |
+| The 3D view stays empty | It shows nothing until *3D view* is ticked and its volume has been read (the *Loading…* box shows while it reads). On a remote desktop, try starting with `VOLUME_CROPPER_GL=egl` (see *Linux*). |
 | The window freezes while opening a large image | It is reading data over the network; the window waits meanwhile. Wait, or next time load fewer channels or a smaller region (*What to load*). |
 | "… is not an OME-Zarr image", or "… has OME-Zarr 0.3 metadata" (or older) | The image is not OME-Zarr 0.4, 0.5 or 0.6, or it is still being written. Convert it, for example with eubi-bridge. |
 | "… holds another zip file" | A zip inside a zip: unzip the outer one and open the file inside. |
@@ -1094,16 +1236,18 @@ letters). Outlines in the CSV are applied there too.
 | "… have no type ('space', 'time' or 'channel')" | The image's metadata do not say which axis is which. Convert it again, for example with eubi-bridge. |
 | The window closes or shows an error | Take a screenshot of the terminal window (Windows: the black window; Mac/Linux: Terminal), including the last lines, and report it (see *Getting help*). On Windows it then says "Volume Cropper stopped with exit code …". |
 | Opening is slow | Opening takes about as long as reading what *What to load* estimates. Over Wi-Fi a large image can take minutes; a network cable is usually much faster. Load fewer channels or a smaller region, and keep the 3D view off until you need it. |
-| The views look coarse | They show a coarse level when zoomed out; zoom in or choose a 2D level. Crops are always full resolution. |
+| The views look coarse | They show a coarse level when zoomed out; zoom in, or choose a level under *XY resolution* (the side views follow with *Like XY*). Crops are always full resolution. |
+| XZ and YZ are slow, or read much more than XY | Set *XZ/YZ resolution* to *Like XY* (the View part; for new images in *Settings*, tab *View*). |
+| I cannot find the number fields for a region's start and stop | Tick *Show the Ranges part* in *Settings* (tab *Window*). |
 | Objects lie on top of each other in a projection | Project through a *slab around the slice* (and move the slider) or *chosen ranges* instead of the whole depth. |
 | The views are crowded | Untick single regions in the list, or *Show: crosshairs*, *crop regions* or *× marks* (under *View*). |
 | The crop misses part of the object, or keeps too much around it | The shape ends at the outermost polygons: draw polygons at the ends of the object. Where it bends or changes shape, draw more slices, or a polygon in a side view. To keep the object's edge, set a *Margin* of a few voxels. Tick *Shade selected region* to see what will be kept. |
 | "⚠ … disagree by … where they cross", or dents in the shape | Two views' polygons do not meet where their slices cross: redraw one so that it meets the × marks. Polygons drawn on a projection are silhouettes; for outlines on slices, switch the projection off. |
-| The computer runs short of memory | Lower the *Memory cache* or press *Clear cache*; show fewer channels; switch the 3D view off or choose a coarser 3D level. |
+| The computer runs short of memory | Lower the *Memory cache* or press *Clear cache* (*Settings*, tab *Window*); show fewer channels; switch the 3D view off or choose a coarser 3D level. |
 | "… files need the Python package …" when opening a LIF, CZI, ND2 or OIR file | Your environment is older than version 0.17.0: run the `conda env update` command in *Installing it* once. |
 | A file does not fit into memory | Read fewer channels, timepoints or a smaller region in its *What to load* dialog, or convert the file to OME-Zarr (e.g. with eubi-bridge) and open that. |
-| A hidden folder `.volume_cropper_tmp_…` in the output folder | *Save as TIFF…* writes the region there first and removes it afterwards; if Windows still held it open, the panel says so. Empty ones are cleared at the next *Save as TIFF…* into that folder (after an hour); you can also delete them yourself. |
-| Fiji shows the Bio-Formats dialog for a TIFF | The TIFF is compressed (*Compress TIFFs*); press OK. Untick *Compress TIFFs* for TIFFs that Fiji opens directly. |
+| A hidden folder `.volume_cropper_tmp_…` in the output folder | *Crop and save as TIFF…* writes the region there first and removes it afterwards; if Windows still held it open, the panel says so. Empty ones are cleared at the next TIFF crop into that folder (after an hour); you can also delete them yourself. |
+| Fiji shows the Bio-Formats dialog for a TIFF | The TIFF is compressed (*Compress (zstd)* in the TIFF window); press OK. Untick it for TIFFs that Fiji opens directly (for all new TIFF windows: *Settings*, tab *Crop windows*). |
 | The Autocropper takes in the tissue around the object | Untick *Dim parts too*, or draw a rough region around the object and fit that region. |
 | Two touching objects get one region | Put one seed on each and keep *Split an object between its seeds* ticked; *Fit to seeds* then splits them. Or set your own threshold between their brightnesses. |
 | The split runs through the wrong place | Draw gap lines (*Paint gap*) right across the contact, on a few slices through it, then *Recompute split*. A line holds only on its own slice and a few slices to each side: where the objects touch over many slices, draw on more. |
@@ -1128,9 +1272,12 @@ lines, helps most.
 | Scroll / drag | zoom / pan |
 | **J** (over a 2D view) | move the other views to the point under the mouse |
 | **R**, **P**, **Shift+P** | draw a rectangle, polygon, lasso |
-| **5**, **4** | select and move shapes; drag single points |
+| **Z** | *Move view*: pan and zoom, and drag the selected region's edges |
+| **S**, **D** (or **5**, **4**) | select and move shapes; drag single points |
+| **I**, **X** (with **D**) | add, remove a point of a polygon |
 | **Delete** | remove the selected shape: a polygon, or a crop region (its rectangle); in a list, the selected entries |
 | **Ctrl+Z**, **Ctrl+Shift+Z** (or **Ctrl+Y**) | undo, redo a change to the crop regions |
+| Drag a region's edge, corner or centre diamond (2D view, *Move view*) | move that edge, both edges of the corner, or the whole region; **Shift**: about the centre, **Ctrl**: round steps |
 | Drag a region's dot (3D view) | move a face, or the whole region (centre dot); **Shift**: both faces, **Ctrl**: round steps |
 | **Up**, **Down** (3D view) | move the face dragged last by one voxel (**Shift**: ten) |
 | Click a region's frame (3D view) | select that region |
@@ -1138,7 +1285,11 @@ lines, helps most.
 | *Focus* (view title) | show one view alone |
 
 The 2D views always stay 2D: napari's own shortcuts for 3D, transposing
-and grid view are switched off there (use the 3D view).
+and grid view are switched off there (use the 3D view). napari's keys for
+its other shape tools (**E**, **L**, **Shift+L**, **T**, **7**, **F**,
+**B**, **Ctrl+C**, **Ctrl+V**) do nothing on the crop regions, so a stray
+key press cannot make a shape that is no crop region. The status bar's
+right side lists the drawing keys.
 
 # Words used
 
@@ -1149,6 +1300,7 @@ and grid view are switched off there (use the 3D view).
 | Pyramid, level | Copies of the image at decreasing resolution; level 0 is the full resolution. |
 | Voxel | A 3D pixel. Sizes are given in µm. |
 | Crop region | What is cropped: a box in µm along each axis, which polygons can shape. |
+| Crop window | The window that *Crop and save as OME-Zarr…* or *Crop and save as TIFF…* opens: the output folder, channels and crop regions of one crop. |
 | Loaded region | The part of the image that the views read and show, chosen in *What to load*. Crops are not limited to it. |
 | Outline | Polygons or lassos drawn around an object on some of its slices, in any of the views. Together they make one 3D shape (one polygon alone reaches through the whole region). |
 | Silhouette | A polygon drawn on a projection: the object's outline seen through the projected depth, which it reaches through. |

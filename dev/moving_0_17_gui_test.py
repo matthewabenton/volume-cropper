@@ -186,7 +186,7 @@ for t, name in ((0, "moving_t1.png"), (T - 1, "moving_t8.png")):
           inside and in_rect,
           f"(x {cropped['x'][0]:.0f}-{cropped['x'][1]:.0f} µm, centre {x:.0f})")
     viewer.screenshot(str(OUT / name), canvas_only=False)
-print("plan:", w.plan_label.text().replace("\n", " | "), flush=True)
+print("plan:", w.plan_summary().replace("\n", " | "), flush=True)
 
 crops = OUT / "crops"
 if crops.exists():
@@ -236,7 +236,7 @@ for t, name in ((0, "outlined_t1.png"), (T - 1, "outlined_t8.png")):
     check(f"timepoint {t + 1}: the views show that timepoint's outlines",
           shown == vc.timed_outlines_at(box, t * INTERVAL) and bool(shown))
     viewer.screenshot(str(OUT / name), canvas_only=False)
-print("plan:", w.plan_label.text().replace("\n", " | "), flush=True)
+print("plan:", w.plan_summary().replace("\n", " | "), flush=True)
 
 t0 = time.perf_counter()
 outlined = vc.crop_box(w.image, box, crops / "outlined")

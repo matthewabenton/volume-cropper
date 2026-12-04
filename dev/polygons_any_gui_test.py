@@ -76,18 +76,18 @@ for name, points, plane in (("XY", xy, ("y", "x")), ("YZ", yz, ("y", "z"))):
     inside = all(cropped[a][0] <= lo + 1e-6 and hi <= cropped[a][1] + 1e-6
                  for a, (lo, hi) in bbox(points, plane).items())
     check(f"solid line encloses the {name} polygon", inside)
-print("   panel:", w.plan_label.text().replace("\n", " | "), flush=True)
+print("   panel:", w.plan_summary().replace("\n", " | "), flush=True)
 
 # Crop it and compare with an independent calculation: inside either.
-w.out_edit.setText(str(OUT / "crops"))
-w.overwrite_check.setChecked(True)
-w._crop(False)
+w.output_folder = str(OUT / "crops")
+OVERWRITE = True
+w.crop("zarr", overwrite=OVERWRITE)
 pump(1)
-while not w.crop_selected_button.isEnabled():
+while w._busy:
     pump(0.5)
 check("crop verified", "verified OK" in w.status.text(), w.status.text())
 plan = vc.plan_crop(image, box, min_size=w.min_size_spin.value())
-crop = np.asarray(vc.open_image(w._last_output).levels[0].array)
+crop = np.asarray(vc.open_image(w.last_results[-1].path).levels[0].array)
 s, e = plan.starts[0], plan.stops[0]
 zc = (s[1] + np.arange(e[1] - s[1])) * 2.0
 yc = (s[2] + np.arange(e[2] - s[2])) * 0.5
@@ -112,6 +112,7 @@ old = vc.CropBox("old", {"z": (20.1, 59.7), "y": (20.3, 34.9),
 csv = OUT / "old_boxes.csv"
 vc.save_boxes_csv([old], csv, image)
 from qtpy.QtWidgets import QFileDialog  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(csv), ""))
 w._load_boxes()
 pump(1)

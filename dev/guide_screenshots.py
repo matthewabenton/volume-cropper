@@ -5,7 +5,8 @@ environment variable (default: the tool folder this script is in): the "What to 
 the main window and an outlined object, on the embryo demo, and (0.17.0)
 the Autocropper with a moving, outlined region on a synthetic time-lapse
 (make_demo_timelapse.py; written to a temporary folder)
-(make_demo_embryos.py; the trunk outlined from its true shape). A copy with
+(make_demo_embryos.py; the trunk outlined from its true shape); (0.24.0)
+a region's dots in XZ and the two crop windows. A copy with
 the magic wand (the archived branch archive/magic-wand-prototype) uses the
 tails demo instead and also gets the wand pictures. The image path field is
 replaced by the file name only, so no local paths appear.
@@ -93,7 +94,11 @@ def shoot_dialog():
     dialog.accept()
 
 
-if (TOOL / "load_dialog.py").exists():
+# (load_dialog.py is in the package since the restructure of 2026-11-24;
+# before, and on the archived wand branch, in the tool folder: from then
+# until 0.24.0 this test failed, and load_dialog.png stayed 0.20.0's)
+if any((TOOL / sub / "load_dialog.py").exists()
+       for sub in ("volume_cropper", ".")):
     QTimer.singleShot(200, shoot_dialog)
     w.open_image(DEMO / f"{NAME}.zarr", ask=True)
 else:
@@ -102,7 +107,7 @@ pump(4)
 w.show_3d_check.setChecked(True)      # off at first since 0.5.0
 pump(3)
 w.path_edit.setText(f"{NAME}.zarr")       # no local path
-w.napari_panels_check.setChecked(False)
+w._show_napari_panels(False)
 pump(1)
 
 # 1. The main window with one crop region: the embryo demo's trunk, outlined
@@ -133,8 +138,7 @@ w.path_edit.setText(f"{NAME}.zarr")
 dask_settings = crop_gui._dask_settings()
 saved_cache = (dask_settings.cache, dask_settings.enabled)
 try:
-    w.cache_spin.setValue(4.0)
-    w._show_cache()
+    # (0.24.0) the cache is no longer in the panel (Settings)
     pump(1)
     save(win.grab(), "main_window.jpg")
 finally:
@@ -162,12 +166,20 @@ if not HAS_WAND and hasattr(w, "levels"):
         w.levels.zoom_check.setChecked(True)
     pump(3)
     parts = [w.sections[key].grab() for key in ("channels", "levels")]
+    # (0.24.0) On a scaled display (e.g. 125 %) grab() gives pixmaps in
+    # device pixels, with a device pixel ratio: the joined picture needs
+    # the same ratio, or each part is drawn at its smaller logical size,
+    # leaving an empty band below and to the right (and a blurry picture
+    # once scaled up to 700 pixels). Unnoticed until 0.24.0 took away the
+    # text under the histogram.
+    ratio = parts[0].devicePixelRatio()
     both = QPixmap(max(p.width() for p in parts),
                    sum(p.height() for p in parts))
+    both.setDevicePixelRatio(ratio)
     both.fill(w.palette().window().color())
     painter = QPainter(both)
     painter.drawPixmap(0, 0, parts[0])
-    painter.drawPixmap(0, parts[0].height(), parts[1])
+    painter.drawPixmap(0, round(parts[0].height() / ratio), parts[1])
     painter.end()
     save(both, "levels.png", width=700)
     view3d = w.ortho.views["3D"]
@@ -187,6 +199,34 @@ if not HAS_WAND and hasattr(w, "levels"):
     pump(1)
     save(dialog.grab(), "settings.png", width=1100)
     dialog.reject()
+
+# 6. (0.24.0) The selected region's dots in a 2D view (Move view), and the
+# two crop windows, with a second region so that the list shows that only
+# the selected region starts ticked.
+if not HAS_WAND and hasattr(w, "crop_request"):
+    from volume_cropper.crop_window import TIFF, ZARR, CropWindow
+    w._choose_tool("pan_zoom")
+    w._refresh(select=0)
+    w.ortho.zoom_to_selected()
+    pump(2)
+    view_shot(w, "XZ", "region_2d.png")
+    second = w._new_box({"z": (100.0, 500.0), "y": (550.0, 900.0),
+                         "x": (100.0, 400.0)})
+    w._refresh(select=0)
+    pump(1)
+    for kind, name, levels in ((ZARR, "crop_window_zarr.png", ()),
+                               (TIFF, "crop_window_tiff.png",
+                                w.tiff_level_items())):
+        window = CropWindow(w, w.crop_request(kind), levels)
+        window.show()
+        pump(1)
+        save(window.grab(), name, width=800)
+        window.reject()
+        window.deleteLater()
+        pump(0.3)
+    del w.boxes[second]
+    w._refresh(select=0)
+    pump(1)
 
 # 3. (0.17.0) The Autocropper on a synthetic time-lapse
 # (make_demo_embryo_timelapse: a multicolour embryo trunk that drifts and

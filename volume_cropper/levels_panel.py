@@ -13,9 +13,12 @@ layer controls) shows no numbers. This one shows
   Levels (the user's wish, 2026-11-12),
 - boxes for the lower and upper limit (min, max) and gamma, to type exact
   values (the user's wish, 2026-11-12),
-- under the pointer: the bin's values and how many voxels it holds,
-- the data's minimum, maximum and mean, the share of voxels at the maximum
-  (a sign of saturation) and below / above the contrast limits,
+- under the pointer, as a tooltip there (0.24.0; a text line below the
+  histogram until 0.23): the bin's values and how many voxels it holds,
+  or which line is near and its value, or the value being dragged,
+- (until 0.23, removed in 0.24.0 at the user's wish: the data's minimum,
+  maximum and mean, the share at the maximum and below / above the limits;
+  levels.py still computes them),
 - (0.22.0, the user's wish, 2026-11-25) "zoom to min–max": the axis shows
   the contrast limits with room on either side (levels.ZOOM_MARGIN), in
   bins computed again over that range. It follows the limits when a drag
@@ -37,9 +40,10 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.transforms import blended_transform_factory
 from qtpy.QtCore import Qt, QTimer
+from qtpy.QtGui import QCursor
 from qtpy.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,
                             QHBoxLayout, QPushButton, QSizePolicy,
-                            QVBoxLayout, QWidget)
+                            QToolTip, QVBoxLayout, QWidget)
 
 from volume_cropper import levels as lv
 from volume_cropper.qt_text import QLabel   # plain text (0.23.0)
@@ -51,9 +55,11 @@ LUT_COLOR = "#ffd700"      # the brightness mapping (napari draws it yellow)
 LOWER, UPPER, MIDTONE = 0, 1, 2     # the lines (and boxes) that can be set
 MARKER = 3            # (0.18.0) the Autocropper's own threshold (set_marker)
 MARKER_FIRST = 2.0    # pixels: it wins over a line this much nearer
-HINT = ("Point at the histogram to read a bin. Drag a white line to set "
-        "that contrast limit, or the dashed line to set gamma "
-        "(double-click it for 1).")
+# (0.24.0) what a line's tooltip says (the pointer near it)
+LINE_TIPS = {LOWER: "lower limit {value}: drag to change",
+             UPPER: "upper limit {value}: drag to change",
+             MIDTONE: "gamma {gamma:.2f}: drag to change, double-click for 1",
+             MARKER: "{label} {value}: drag to change"}
 
 
 def _theme_colors(viewer) -> tuple[str, str, str]:
@@ -128,14 +134,9 @@ class LevelsPanel(QWidget):
         for text, key in SOURCES:
             self.source_combo.addItem(text, key)
         self.source_combo.setToolTip(
-            "XY view (as shown): what the XY view shows now (the visible "
-            "part of the slice or projection, at the level shown); it "
-            "follows the slider, zoom and projection.\n"
-            "Whole image: all of the loaded image at the timepoint shown.\n"
-            "Selected crop region: the voxels its crop keeps (inside its "
-            "outlines).\nThe last two are read from the finest level with "
-            f"at most {lv.MAX_VALUES / 1e6:g} million voxels there (coarser "
-            "levels may smooth the extremes).")
+            "What the histogram counts: what the XY view shows now, the "
+            "whole loaded image at this timepoint, or the voxels the "
+            "selected region's crop keeps.")
         self.source_combo.currentIndexChanged.connect(
             lambda _: self.schedule(0, restart=True))
         row.addWidget(self.source_combo)
@@ -147,15 +148,10 @@ class LevelsPanel(QWidget):
         row.addWidget(self.log_check)
         # (0.22.0, the user's wish) the axis zoomed to the contrast limits
         self.zoom_check = QCheckBox("zoom to min–max")
-        room = round(100 * lv.ZOOM_MARGIN)
         self.zoom_check.setToolTip(
-            "Show min to max across the histogram, with room on either side "
-            f"({room} % of the distance between them) to drag them further "
-            "out. The bins are computed again over that range, for more "
-            "detail.\nThe axis follows when you let go of a line or type a "
-            "value: to go further, drag a line to the edge, let go and drag "
-            "again.\nThe numbers below the histogram always count all the "
-            "voxels, also those beyond the axis.")
+            "Spread min to max across the histogram, with room on either "
+            "side to drag them further out. The axis follows when you let "
+            "go of a line.")
         self.zoom_check.toggled.connect(lambda _: self._refit())
         row.addWidget(self.zoom_check)
         row.addStretch()
@@ -191,12 +187,9 @@ class LevelsPanel(QWidget):
             "the histogram.", boxes)
         self.gamma_spin = self._number_box(
             "gamma",
-            "How values between min and max are shown: 1 = evenly (a "
-            "straight line); below 1 brightens the dim parts, above 1 "
-            "darkens them (from 0.2 to 2, as in napari).\nThe dashed line "
-            "in the histogram marks the value shown at half brightness: "
-            "drag it to set gamma, double-click it for 1.\nGamma changes "
-            "only the display: crops keep the original values.", boxes)
+            "How values between min and max are shown: 1 = evenly, below 1 "
+            "brightens the dim parts, above 1 darkens them. Display only: "
+            "crops keep the original values.", boxes)
         lo, hi = lv.GAMMA_RANGE
         self.gamma_spin.setRange(lo, hi)
         self.gamma_spin.setDecimals(2)
@@ -242,23 +235,10 @@ class LevelsPanel(QWidget):
         buttons.addStretch()
         layout.addLayout(buttons)
         self._enable_boxes(False)
-
-        self.readout = QLabel(HINT)
-        self.readout.setWordWrap(True)
-        layout.addWidget(self.readout)
-        self.stats = QLabel("")
-        self.stats.setWordWrap(True)
-        self.stats.setToolTip(
-            "Data: the lowest, highest and mean value of the voxels counted "
-            "(not the contrast limits, which are in the min and max boxes)."
-            "\nAt the maximum: the share of voxels at the highest value; many "
-            "there suggests saturation.\nBelow / above the limits: the "
-            "shares shown black and fully bright with this contrast.\n"
-            "Voxels: how many values the histogram holds, and where they "
-            "come from (the pyramid level read).")
-        self.stats.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.stats)
+        # (0.24.0, the user's wish) no text lines below the histogram (the
+        # pointer readout and the statistics): what is under the pointer (a
+        # bin, a line, the value being dragged) shows as a tooltip there
+        self.pointer_text = ""
 
         self.canvas.mpl_connect("button_press_event", self._on_press)
         self.canvas.mpl_connect("motion_notify_event", self._on_motion)
@@ -479,7 +459,7 @@ class LevelsPanel(QWidget):
         self.hist, self.limits, self.what = hist, limits, what
         self.gamma = float(layer.gamma)
         if self._drag is None:          # an old bin's reading is gone
-            self.readout.setText(HINT)
+            self._say("")
         self._draw()
 
     # --- zoom to min–max (0.22.0) -----------------------------------------
@@ -547,8 +527,7 @@ class LevelsPanel(QWidget):
         self.limits = None       # (may be another channel's; the boxes keep
         self._artists = {}       # working from the layer's own values)
         self._style(message)
-        self.stats.setText("")
-        self.readout.setText(HINT)
+        self._say("")
         self.canvas.draw_idle()
 
     def _channel_color(self) -> tuple:
@@ -641,7 +620,6 @@ class LevelsPanel(QWidget):
         middle = lv.midtone_value(self.limits, self.gamma)
         self._artists["midtone"].set_xdata([middle, middle])
         self._show_values(self.limits, self.gamma)
-        self._update_stats()
         if draw:
             self.canvas.draw_idle()
 
@@ -682,23 +660,29 @@ class LevelsPanel(QWidget):
         if draw:
             self.canvas.draw_idle()
 
-    def _update_stats(self):
-        hist = self.hist
-        if hist is None:
-            self.stats.setText("")
-            return
-        number = lambda v: lv.describe_number(v, hist.integer)   # noqa: E731
-        mean = f"{hist.mean:.4g}" if hist.integer else number(hist.mean)
-        below, above = hist.outside(self.limits)
-        self.stats.setText(
-            f"data: min {number(hist.minimum)} · max "
-            f"{number(hist.maximum)} · mean {mean}\n"
-            f"at the maximum: {_percent(hist.at_max / hist.n)}\n"
-            f"below / above the limits: {_percent(below)} / "
-            f"{_percent(above)}\n"
-            f"{hist.n:,} voxels: {self.what}")
-
     # --- the mouse ----------------------------------------------------------
+
+    def _say(self, text: str):
+        """(0.24.0) Show text as a tooltip at the pointer ("" hides it);
+        pointer_text keeps it (for the tests). Shown again at each move, so
+        that it follows the pointer (and comes back after Qt hid it)."""
+        self.pointer_text = text
+        if text:
+            QToolTip.showText(QCursor.pos(), text, self.canvas)
+        elif QToolTip.isVisible():
+            QToolTip.hideText()
+
+    def _line_tip(self, line: int) -> str:
+        """What the pointer near a line says: which line, its value."""
+        number = lambda v: lv.describe_number(  # noqa: E731
+            v, self.hist.integer)
+        if line == MARKER:
+            label = self.marker[3] or "marked value"
+            return LINE_TIPS[MARKER].format(label=label,
+                                            value=number(self.marker[1]))
+        if line == MIDTONE:
+            return LINE_TIPS[MIDTONE].format(gamma=self.gamma)
+        return LINE_TIPS[line].format(value=number(self.limits[line]))
 
     def _x_at(self, event) -> float:
         """The value under the pointer (also beside the axes), clamped to
@@ -757,8 +741,7 @@ class LevelsPanel(QWidget):
                 channel, _, color, label = self.marker
                 self.marker = (channel, value, color, label)
                 self._move_marker()
-                self.readout.setText(f"{label or 'marked value'}: "
-                                     f"{number(value)}")
+                self._say(f"{label or 'marked value'}: {number(value)}")
                 if not self._apply_timer.isActive():
                     self._apply_timer.start()
                 return
@@ -780,23 +763,18 @@ class LevelsPanel(QWidget):
                 text = (f"{name} limit: "
                         f"{number(self.limits[self._drag])}")
             self._move_lines()
-            self.readout.setText(text)
+            self._say(text)
             if not self._apply_timer.isActive():
                 self._apply_timer.start()
             return
-        near = self._line_near(event) is not None
-        if near:
+        near = self._line_near(event)
+        if near is not None:            # a line to drag: say which
             self.canvas.setCursor(Qt.CursorShape.SizeHorCursor)
-        else:
-            self.canvas.unsetCursor()
-        if event.inaxes is None:
-            self.readout.setText(HINT)
+            self._say(self._line_tip(near))
             return
-        i = self.hist.bin_at(event.xdata)
-        if i is None:
-            self.readout.setText(HINT)
-            return
-        self.readout.setText(self._bin_text(i))
+        self.canvas.unsetCursor()
+        i = None if event.inaxes is None else self.hist.bin_at(event.xdata)
+        self._say("" if i is None else self._bin_text(i))
 
     def _bin_text(self, i: int) -> str:
         hist = self.hist
@@ -816,14 +794,14 @@ class LevelsPanel(QWidget):
             line, self._drag = self._drag, None
             self._apply_timer.stop()
             self._apply(line)
-            self.readout.setText(HINT)
+            self._say("")
             if self.zoom_check.isChecked():
                 # (0.22.0) the zoomed axis follows, now that the drag ended
                 self._refit()
 
     def _on_leave(self, event):
         if self._drag is None:
-            self.readout.setText(HINT)
+            self._say("")
             self.canvas.unsetCursor()
 
     def _apply(self, line: int):

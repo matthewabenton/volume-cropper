@@ -9,15 +9,28 @@ tests use it). A missing or unreadable file gives the defaults; nothing
 else breaks.
 
 What is kept (the user's choice, 2026-11-08):
-- compress_tiffs:   "Compress TIFFs (zstd)" ticked at first
-- link_views:       "Link zoom/pan of the 2D views" ticked at first
-- exact_level:      "exact level" ticked at first
+- compress_tiffs:   "Compress TIFFs (zstd)" ticked at first (0.24.0: in
+                    the TIFF crop window)
+- crop_windows:     (0.24.0, the user's wish) what the crop windows start
+                    with: the output folder (folder; "" = asked when
+                    cropping) and the TIFF resolution (tiff_level: "full",
+                    or "size": the finest level with voxels of at least
+                    tiff_voxel µm)
+- link_views:       "Link zoom/pan of the 2D views" (0.24.0: set in
+                    Settings only, for every open window at once; until
+                    0.23 a tick in the View part that new windows started
+                    with)
+- exact_level:      "exact level" ticked at first (0.24.0: in both
+                    resolution lists, XY and XZ/YZ)
 - napari_layer_panels: napari's layer list and controls shown (0.18.0: off
                     at first, as the panel has the controls needed; the
-                    key was napari_panels, on at first, until 0.17)
+                    key was napari_panels, on at first, until 0.17;
+                    0.24.0: set in Settings only, like link_views)
 - show_tool_layers: Volume Cropper's own helper layers listed in napari's
                     layer list (off: only the image channels and the layers
                     you draw on are listed)
+- show_ranges:      (0.24.0, the user's wish) the Ranges part (typed start
+                    and stop values) shown in the panel; off at first
 - sections:         which parts of the panel are open
 - autocropper:      (0.18.0, the user's wish) the Autocropper's options a
                     new window starts with: threshold method, Dim parts
@@ -35,9 +48,13 @@ What is kept (the user's choice, 2026-11-08):
                     3D view (off, Auto, or by voxel size, voxel_3d), the
                     channels shown (all or the first) and whether "What to
                     load" asks (off: the image opens at once with these;
-                    a 3D volume larger than the window's limit still asks)
+                    a 3D volume larger than the window's limit still asks);
+                    (0.24.0, the user's wish) the XZ and YZ views'
+                    resolution, side_2d: "like_xy" (the level XY shows) or
+                    "auto"
 The memory cache is napari's own setting (napari remembers it); the
-dialog only shows and changes it.
+dialog only shows and changes it (0.24.0: with its "used" figure and
+Clear cache, which were in the View part until 0.23).
 """
 
 from __future__ import annotations
@@ -52,6 +69,7 @@ DEFAULTS = {
     "exact_level": False,
     "napari_layer_panels": False,
     "show_tool_layers": False,
+    "show_ranges": False,                # (0.24.0)
     # (0.18.0) the Autocropper's options a new window starts with
     "autocropper": {"method": "otsu", "grow": True, "margin": 10.0,
                     "moving": True, "outline": False,
@@ -66,7 +84,10 @@ DEFAULTS = {
              "levels_zoom": False},
     # (0.18.0) what opening an image starts with
     "opening": {"level_2d": "auto", "voxel_2d": 4.0, "view_3d": "off",
-                "voxel_3d": 8.0, "channels": "all", "ask": True},
+                "voxel_3d": 8.0, "channels": "all", "ask": True,
+                "side_2d": "like_xy"},                     # (0.24.0)
+    # (0.24.0) what the crop windows start with
+    "crop_windows": {"folder": "", "tiff_level": "full", "tiff_voxel": 2.0},
     # open (True) or closed parts of the panel
     "sections": {"image": True, "view": True, "channels": True,
                  "levels": True,

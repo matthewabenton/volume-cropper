@@ -65,11 +65,11 @@ t0.setValue(2)
 t1.setValue(4)
 pump()
 print("box ranges:", {a: tuple(round(v, 2) for v in r) for a, r in w.boxes[0].ranges.items()})
-print("plan text:", w.plan_label.text().replace("\n", " | "))
+print("plan text:", w.plan_summary().replace("\n", " | "))
 
 out_dir = tmp / "out"
-w.out_edit.setText(str(out_dir))
-w._crop(False)
+w.output_folder = str(out_dir)
+w.crop("zarr")
 end = time.time() + 120
 pump(0.5)
 while w.cancel_button.isEnabled() and time.time() < end:

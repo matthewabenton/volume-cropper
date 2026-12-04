@@ -169,8 +169,8 @@ if len(sys.argv) > 1:          # real data: don't write a large crop
 
 # 3. Crop box 2, then open it in a new window and crop it again there.
 out_dir = tmp / "out"
-w.out_edit.setText(str(out_dir))
-w._crop(False)
+w.output_folder = str(out_dir)
+w.crop("zarr")
 end = time.time() + 300
 pump(0.5)
 while w.cancel_button.isEnabled() and time.time() < end:
@@ -191,24 +191,25 @@ def accept_load_dialog(tries=[50]):
 
 from qtpy.QtCore import QTimer  # noqa: E402
 QTimer.singleShot(200, accept_load_dialog)
-w._open_last_crop()
+crop_gui.open_window(w.last_results[-1].path,   # (0.24.0)
+                     out_dir=w.output_folder, ask=True)
 pump(1)
 viewer2, w2 = crop_gui._WINDOWS[-1]
 offscreen(viewer2)
 pump(1)
 print(f"windows {n_windows} -> {len(crop_gui._WINDOWS)}; new title "
-      f"{viewer2.title!r}; output folder {w2.out_edit.text() == str(out_dir)}; "
+      f"{viewer2.title!r}; output folder {w2.output_folder == str(out_dir)}; "
       f"image {w2.image.path.name if w2.image else None}; views "
       f"{sorted(w2.ortho.views)}")
 w2._add_box()
 pump()
-w2._crop(False)
+w2.crop("zarr")
 end = time.time() + 300
 pump(0.5)
 while w2.cancel_button.isEnabled() and time.time() < end:
     pump(0.3)
 print("second crop status:", w2.status.text().replace("\n", " | "))
-second = w2._last_output
+second = w2.last_results[-1].path
 record = vc.open_image(second).attrs["crop_provenance"]
 print("second crop provenance: source", Path(record["source"]).name,
       "| has source_provenance:", "source_provenance" in record,

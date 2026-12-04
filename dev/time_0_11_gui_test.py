@@ -89,13 +89,13 @@ w.t_step_spin.setValue(3)
 pump(1)
 check("every 3rd: the region's step, said in the plan text",
       box.t_step == 3 and "t 2–8, every 3rd: 3 kept (30–210 min)"
-      in w.plan_label.text(), repr(w.plan_label.text().splitlines()[0]))
+      in w.plan_summary(), repr(w.plan_summary().splitlines()[0]))
 start.setValue(3)
 pump(1)
 # (kept: 3 and 6; the crop's range ends at its last kept timepoint)
 check("start = timepoint 3: the region starts at its time (60 min)",
       box.ranges["t"][0] == 60.0 and "t 3–6, every 3rd: 2 kept"
-      in w.plan_label.text(), repr(w.plan_label.text().splitlines()[0]))
+      in w.plan_summary(), repr(w.plan_summary().splitlines()[0]))
 o._set_cursor({"t": 120.0})                      # timepoint 5
 pump(1)
 w._set_from_cursor("t", 1)
@@ -152,19 +152,19 @@ check("What to load: timepoints 1-9; 2-4 = 15-105 min",
       whole == (1, 9, 1) and chosen == (15.0, 105.0), f"{whole} {chosen}")
 
 # --- The crop ------------------------------------------------------------------------
-w.out_edit.setText(str(OUT / "crops"))
+w.output_folder = str(OUT / "crops")
 start_time = time.time()
-w._crop(False)
+w.crop("zarr")
 while time.time() - start_time < 120:
     pump(0.2)
-    if w.crop_selected_button.isEnabled():
+    if not w._busy:
         break
 crop = vc.open_image(OUT / "crops" / "lapse_lapse.zarr")
 check("the crop: timepoints 2, 5, 8, 90 min apart, checked OK",
       np.array_equal(crop.levels[0].array[...], data0[[1, 4, 7]])
       and abs(crop.levels[0].scale[0] - 90.0) < 1e-9
       and abs(crop.levels[0].translation[0] - 30.0) < 1e-9
-      and "checked OK" in w.status.text() and not messages,
+      and (bool(w.last_results) and not any(r.problems for r in w.last_results)) and not messages,
       w.status.text().replace("\n", " | ")[:200] + str(messages))
 print(f"{sum(results)}/{len(results)} checks passed", flush=True)
 viewer.close()

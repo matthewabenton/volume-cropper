@@ -9,9 +9,8 @@ rem   volume_cropper.bat --napari             start napari itself
 rem (or double-click install_napari_plugin.bat).
 rem
 rem It finds conda in the usual places (or set VOLUME_CROPPER_CONDA to its folder),
-rem and uses the conda environment "volume_cropper" if it exists, otherwise
-rem "napari-env" (or set VOLUME_CROPPER_ENV to another environment name).
-rem The plugin is only installed into "volume_cropper" (or VOLUME_CROPPER_ENV).
+rem and uses the conda environment "volume_cropper" (or set VOLUME_CROPPER_ENV
+rem to another environment name). Without it, it stops and says how to make it.
 setlocal
 
 set "EXIT_CODE=0"
@@ -42,16 +41,14 @@ set "ENV_NAME=%VOLUME_CROPPER_ENV%"
 if not defined ENV_NAME (
     call "%CONDA_BAT%" env list | "%SystemRoot%\System32\findstr.exe" /b /c:"volume_cropper " >nul && set "ENV_NAME=volume_cropper"
 )
-if "%MODE%"=="install" goto :plugin_env
-if "%MODE%"=="uninstall" goto :plugin_env
-if not defined ENV_NAME set "ENV_NAME=napari-env"
-goto :activate
-
-:plugin_env
-rem The plugin goes only into the environment made for Volume Cropper.
+rem (0.24.0) Only the tool's own environment, never another one in its
+rem place: until 0.23.6 the window started in "napari-env" when there was
+rem no "volume_cropper", and stopped there when a package was missing
+rem (matplotlib, 2026-12-04).
 if defined ENV_NAME goto :activate
 echo The conda environment "volume_cropper" was not found. Create it first with:
 echo   conda env create -f "%~dp0env\environment.yml"
+echo (For an environment with another name, set VOLUME_CROPPER_ENV to its name.)
 pause
 set "EXIT_CODE=1"
 goto :end

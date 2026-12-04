@@ -1,6 +1,6 @@
 ---
-title: "Volume Cropper 0.23.6"
-subtitle: "What has not been tested yet (3 December 2026)"
+title: "Volume Cropper 0.24.0"
+subtitle: "What has not been tested yet (4 December 2026)"
 lang: en
 ---
 
@@ -24,10 +24,10 @@ issue on the tool's GitHub page), also when it worked.
   since 0.23.3 it starts napari through `start_napari.py`, with the
   fix for desktops without a graphics card; run on Windows only (the
   file starts napari), not yet on Linux, BARD or a Mac.
-- **Python 3.12 and 3.13** (0.23.6; the environment installs 3.14):
-  all automatic tests passed under both, with the same package
-  versions, and the maintainer tried the window briefly under both, on
-  Windows only.
+- **Python 3.12 and 3.13** (the environment installs 3.14): all 320
+  automatic tests of 0.24.0 passed under both (4 December 2026), with the
+  same package versions, on Windows only. The maintainer tried the window
+  briefly under both with 0.23.6, not yet with 0.24.0.
 
 # File formats
 
@@ -104,14 +104,36 @@ issue on the tool's GitHub page), also when it worked.
   time-lapse (78 MB, 8 timepoints) the fit took 4.5 s instead of 2.8 s and
   the crop took about as long as without outlines. How much slower it is on
   large data is not known yet.
-- **A moving region with every n-th timepoint, Save as TIFF, the
-  notebook and the command line:** tested by the automatic tests only.
+- **A moving region with every n-th timepoint, as a TIFF crop, in the
+  notebook and on the command line:** tested by the automatic tests only.
+
+# The window of 0.24.0
+
+The new crop windows, dragging a region's edges in 2D, the side views'
+own resolution, the status bar and Settings in tabs were tried by the
+maintainer on Windows, and by the automatic tests and scripted runs of
+the real window on synthetic images (4 December 2026). Not yet:
+
+- on a Mac or on BARD, and with a touchpad;
+- **Like XY on large images over a network:** the amounts the views read
+  were worked out from a real image's metadata (no pixels read), not
+  timed;
+- **a TIFF of the whole image** of a large OME-Zarr (tens of GB) at full
+  resolution: the window asks before TIFFs over 4 GB, but writing one
+  that large was not tried;
+- **the status bar's values** on very large images over a network (they
+  come from the level on screen, so nothing extra is read).
+- **The launchers' stop without the environment `volume_cropper`**
+  (0.24.0; until 0.23.6 they used `napari-env` instead): tested with a
+  stand-in conda on Windows, `volume_cropper.sh` there under Git for
+  Windows' bash; not yet with a real conda on a Mac, Linux or BARD.
 
 # Other parts
 
-- **Changing a region in the 3D view (0.20.0):** used with a mouse on
-  Windows; not tried with a touchpad, on a Mac or on BARD (where 3D
-  drawing goes over the network and may be slower).
+- **Changing a region in the 3D view (0.20.0), and in the 2D views
+  (0.24.0):** used with a mouse on Windows; not tried with a touchpad, on
+  a Mac or on BARD (where 3D drawing goes over the network and may be
+  slower).
 - **Levels, the preview's projection and outlines in 3D (0.20.0) on large
   images:** timed on the synthetic demos only (there, Levels recomputes in
   under 0.1 s). How long they take on very large images over the network
@@ -121,7 +143,9 @@ issue on the tool's GitHub page), also when it worked.
   kept working after the update); not on Mac or BARD, and not by a person.
 - **The notebook** (`examples/volume_cropper.ipynb`): run end to end for
   0.21.0 on the synthetic demo, on Windows (a crop and its TIFF, both
-  checked); with 0.20.0 it was also used on the JupyterHub.
+  checked); with 0.20.0 it was also used on the JupyterHub. (0.24.0 did
+  not change the cropping code that the notebook and the command line
+  use.)
 - **The regions file in Excel:** reading and writing Excel's own CSV
   formats was tested; regions that move (the `track` column, the JSON file
   next to it) have not been opened and saved in Excel.

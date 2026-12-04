@@ -150,20 +150,20 @@ if w is not None:
     ranges.update(z=(20.0, 80.0), y=(20.0, 80.0), x=(30.0, 100.0))
     w.boxes = [vc.CropBox("blob", ranges, channels=[0, 2])]
     w._refresh(select=0)
-    w.out_edit.setText(str(OUT / "crops"))
-    w.compress_check.setChecked(True)
+    w.output_folder = str(OUT / "crops")
     tool_viewer.window._qt_window.resize(1500, 950)
     pump(1.5)
     tool_viewer.screenshot(str(OUT / "plugin_tool_window.png"),
                            canvas_only=False)
-    w._crop(False)
+    # (0.24.0) layers crop to TIFFs; channels and zstd as in the window
+    w.crop("tiff", compress=True, channels=[0, 2])
     end = time.time() + 60
     pump(0.5)
-    while time.time() < end and not w.crop_selected_button.isEnabled():
+    while time.time() < end and w._busy:
         pump(0.2)
     pump(0.5)
     out = OUT / "crops" / "nuclei_blob.ome.tif"
-    ok = out.exists() and "checked OK" in w.status.text()
+    ok = out.exists() and (bool(w.last_results) and not any(r.problems for r in w.last_results))
     if out.exists():
         with tifffile.TiffFile(out) as tif:
             pixels = tifffile.xml2dict(tif.ome_metadata)["OME"]["Image"][

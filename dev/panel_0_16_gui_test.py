@@ -56,10 +56,9 @@ pump(3)
 check("the parts", sorted(w.sections) == sorted(
     ["image", "view", "regions", "ranges", "find", "output"]),
     str(sorted(w.sections)))
-first = w.sections["view"].body.layout().itemAt(0).layout()
-check("the memory cache is the first row of View",
-      any(first.itemAt(k).widget() is w.cache_spin
-          for k in range(first.count())))
+# (0.24.0, the user's wish) the memory cache moved into Settings
+check("the memory cache is not in the panel",
+      not hasattr(w, "cache_spin"))
 
 # a region with polygons in XZ and YZ: polygons part, coloured marks
 i = w._new_box({"z": (200.0, 500.0), "y": (300.0, 700.0),

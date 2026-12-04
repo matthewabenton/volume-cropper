@@ -245,10 +245,12 @@ def test_levels_panel_in_window(tool_window, qtbot):
             xy = panel.ortho.views["XY"].channel_layers
             # the XY view as shown (a hidden window: compute it directly)
             levels.recompute()
-            assert levels.hist is not None, levels.stats.text()
+            assert levels.hist is not None
             assert levels.hist.n == np.asarray(xy[0]._slice.image.raw).size
-            assert "min " in levels.stats.text() and "XY view" in \
-                levels.stats.text()
+            assert "XY view" in levels.what
+            # (0.24.0) no text lines below the histogram any more
+            assert not hasattr(levels, "readout")
+            assert not hasattr(levels, "stats")
 
             # drag the upper line 40 pixels to the left
             levels.canvas.draw()
@@ -259,6 +261,13 @@ def test_levels_panel_in_window(tool_window, qtbot):
             _mouse(levels, "motion_notify_event", px - 40, py)
             _mouse(levels, "button_release_event", px - 40, py, button=1)
             qtbot.wait(200)
+            # (0.24.0) the pointer near a line: its tooltip names it
+            levels.canvas.draw()
+            near = levels.ax.transData.transform((levels.limits[1], 0))[0]
+            _mouse(levels, "motion_notify_event", near, py)
+            assert levels.pointer_text.startswith("upper limit "), \
+                levels.pointer_text
+            assert levels.pointer_text.endswith("drag to change")
             high = xy[0].contrast_limits[1]
             assert high < high_before and high == int(high), (high, high_before)
             assert high == levels.limits[1]
@@ -268,7 +277,10 @@ def test_levels_panel_in_window(tool_window, qtbot):
 
             # the pointer over a bin: its values and count
             _mouse(levels, "motion_notify_event", px - 80, py)
-            assert "voxels" in levels.readout.text(), levels.readout.text()
+            assert "voxels" in levels.pointer_text, levels.pointer_text
+            # pointing outside the axes hides it
+            _mouse(levels, "motion_notify_event", 1, 1)
+            assert levels.pointer_text == ""
 
             # a channel chosen in napari's layer list is shown here
             viewer.layers.selection.active = xy[2]
@@ -294,7 +306,7 @@ def test_levels_panel_in_window(tool_window, qtbot):
                                  ranges)
             expected = np.prod([s.stop - s.start for s in box])
             assert levels.hist.n == expected, (levels.hist.n, expected)
-            assert "crop region" in levels.stats.text()
+            assert "crop region" in levels.what
         finally:
             viewer.close()
             qtbot.wait(300)
@@ -311,15 +323,13 @@ def test_levels_gamma_and_boxes_in_window(tool_window, qtbot):
                       for name in ("XZ", "YZ")]
             levels.recompute()
             levels.canvas.draw()
-            assert levels.hist is not None, levels.stats.text()
+            assert levels.hist is not None
             low, high = (float(v) for v in xy[0].contrast_limits)
             # the boxes show the channel's limits and gamma
             assert levels.min_spin.value() == low
             assert levels.max_spin.value() == high
             assert levels.gamma_spin.value() == 1.0
             assert levels.min_spin.decimals() == 0      # 16-bit data
-            # the stats name the data's own min / max as such
-            assert levels.stats.text().startswith("data: min ")
 
             # drag the dashed line 30 pixels to the left: gamma below 1
             middle = lv.midtone_value((low, high), 1.0)
@@ -328,7 +338,7 @@ def test_levels_gamma_and_boxes_in_window(tool_window, qtbot):
             _mouse(levels, "button_press_event", px, py, button=1)
             assert levels._drag == 2                     # the dashed line
             _mouse(levels, "motion_notify_event", px - 30, py)
-            assert "half brightness" in levels.readout.text()
+            assert "half brightness" in levels.pointer_text
             _mouse(levels, "button_release_event", px - 30, py, button=1)
             qtbot.wait(200)
             gamma = xy[0].gamma
@@ -408,7 +418,7 @@ def test_levels_zoom_in_window(tool_window, qtbot):
             levels = panel.levels
             xy = panel.ortho.views["XY"].channel_layers
             levels.recompute()
-            assert levels.hist is not None, levels.stats.text()
+            assert levels.hist is not None
             assert not levels.zoom_check.isChecked()   # off at first
             n = levels.hist.n
             data = (levels.hist.minimum, levels.hist.maximum)
@@ -428,7 +438,6 @@ def test_levels_zoom_in_window(tool_window, qtbot):
             assert hist.edges[1] - hist.edges[0] < whole[1] - whole[0]
             assert hist.n == n and hist.counts.sum() < n
             assert levels.ax.get_xlim() == (hist.edges[0], hist.edges[-1])
-            assert "voxels" in levels.stats.text()
 
             # drag the upper line far beyond the right edge: it stops at
             # the edge, and the axis stays put while dragging

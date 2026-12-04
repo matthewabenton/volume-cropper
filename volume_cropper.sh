@@ -10,10 +10,9 @@
 #                                               the OpenGL setup below)
 #
 # It finds conda in the usual places (or set VOLUME_CROPPER_CONDA to its folder),
-# and uses the conda environment "volume_cropper" if it exists, otherwise
-# "napari-env" (or set VOLUME_CROPPER_ENV to another environment name). This works
-# even when conda is not set up in the shell's startup files. The plugin is only
-# installed into "volume_cropper" (or VOLUME_CROPPER_ENV).
+# and uses the conda environment "volume_cropper" (or set VOLUME_CROPPER_ENV to
+# another environment name). Without it, it stops and says how to make it. This
+# works even when conda is not set up in the shell's startup files.
 
 action=gui
 case "${1:-}" in
@@ -43,18 +42,13 @@ fi
 # newer Miniforge installs may hand over to mamba.
 source "$base/etc/profile.d/conda.sh" || exit 1
 
+# (0.24.0) Only the tool's own environment, never another one in its place:
+# until 0.23.6 the window started in "napari-env" when there was no
+# "volume_cropper", and stopped there when a package was missing
+# (matplotlib, 2026-12-04).
 env="${VOLUME_CROPPER_ENV:-}"
-candidates="volume_cropper napari-env"
-case "$action" in
-    install|uninstall) candidates="volume_cropper" ;;   # only the tool's own
-esac
-if [ -z "$env" ]; then
-    for name in $candidates; do
-        if conda env list | awk '{print $1}' | grep -qx "$name"; then
-            env="$name"
-            break
-        fi
-    done
+if [ -z "$env" ] && conda env list | awk '{print $1}' | grep -qx volume_cropper; then
+    env=volume_cropper
 fi
 
 # The tool folder: follow a link (e.g. one in a folder of your own) to the
@@ -69,8 +63,16 @@ while [ -L "$script" ]; do
 done
 here="$(cd "$(dirname "$script")" && pwd)"
 
-if [ -z "$env" ] || ! conda activate "$env"; then
-    echo "volume_cropper: no usable conda environment. Create it with:" >&2
+if [ -z "$env" ]; then
+    echo "volume_cropper: the conda environment \"volume_cropper\" was not found." \
+         "Create it first with:" >&2
+    echo "  conda env create -f \"$here/env/environment.yml\"" >&2
+    echo "(For an environment with another name, set VOLUME_CROPPER_ENV to its name.)" >&2
+    exit 1
+fi
+if ! conda activate "$env"; then
+    echo "volume_cropper: could not activate the conda environment \"$env\"." \
+         "Create it with:" >&2
     echo "  conda env create -f \"$here/env/environment.yml\"" >&2
     exit 1
 fi

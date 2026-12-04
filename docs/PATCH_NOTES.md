@@ -1,11 +1,68 @@
 ---
-title: "Volume Cropper 0.23.6"
-subtitle: "Patch notes: what is new since 0.8.1 (beta, 3 December 2026)"
+title: "Volume Cropper 0.24.0"
+subtitle: "Patch notes: what is new since 0.8.1 (beta, 4 December 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.24.0 (4 December 2026): a tidier window, crop windows, editing in 2D
+
+A new look, from a round of feedback on 0.23.5. The environment is
+unchanged, and the plugin keeps working without installing it again. If
+the launcher now says that the conda environment "volume_cropper" was
+not found, create it once: its message shows the command (see also
+*Installing it* in the user guide).
+
+- **Cropping, new:** the *Output* part has two buttons, **Crop and save
+  as OME-Zarr…** and **Crop and save as TIFF…**. Each opens a window
+  where you choose the output folder, the channels and the crop regions
+  (each with its size), see the total, and press *Crop*. *Crop selected*,
+  *Crop all* and *Save as TIFF…* are gone. The channels chosen there apply
+  to every region of that crop (per-region channels remain in regions
+  files, for the notebook and the command line).
+- **A TIFF of the whole image,** without drawing a region: the TIFF
+  window lists *Whole image* (ticked when there are no regions).
+- **Drag a region's edges in XY, XZ and YZ,** as in 3D: with *Move view*,
+  the selected region has a dot on each edge and a diamond in its centre.
+  Drag an edge, a corner or the centre; Shift resizes around the centre,
+  Ctrl rounds the values.
+- **The side views' own resolution:** the View part has *XY resolution*
+  and *XZ/YZ resolution*. *Like XY* (new, at first) keeps XZ and YZ at the
+  level XY shows: before, they could read many times more data than XY.
+  Both lists show each level's voxel size in z, y and x.
+- **The status bar** shows the position on all three axes and the value
+  of each shown channel under the pointer, in XY, XZ and YZ; the drawing
+  keys are listed on its right.
+- **Settings** has tabs (*Window*, *View*, *Autocropper*, *Crop
+  windows*). The memory cache, *Link zoom/pan* and napari's layer panels
+  moved there from the View part. The *Ranges* part (number fields for
+  start and stop) is hidden unless you tick *Show the Ranges part*.
+- **Less text:** shorter tooltips (one or two sentences; the details are
+  in the guide), no "Read … in … s" line, no "checked OK" lines after a
+  crop (every crop is still checked; a failed check still warns), no
+  help text under the regions, no summary under the Ranges (warnings
+  still show), no text lines under the Levels histogram (point at it
+  instead). *Open last crop in a new window* is gone: open crops with
+  *Open…*. *Save regions…* sits next to *Load regions…*.
+- **Projections** start only once you choose a depth: the list starts at
+  *choose depth…*, so choosing *Max* no longer reads the whole depth at
+  once.
+- **Fixes:**
+  - napari's keys for its other shape tools (E, L, T, 7 …) no longer make
+    shapes on the crop regions.
+  - *Select* and *Edit points* no longer show a hidden rectangle inside a
+    region; a region's rectangle can no longer be turned.
+  - Images with 3 or 4 z planes (30 pixels wide or more) open again:
+    napari took them for colour (RGB) images. This was broken in 0.23.6
+    too.
+  - The launchers start the tool only in its own conda environment,
+    `volume_cropper` (or the one named in `VOLUME_CROPPER_ENV`). Until
+    0.23.6, without it, they used an environment called `napari-env`
+    instead, where the window could stop with an error about a missing
+    package such as matplotlib. Now they stop and say how to create the
+    tool's environment.
 
 # 0.23.6 (3 December 2026): fixes from a code review
 

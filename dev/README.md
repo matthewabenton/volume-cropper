@@ -16,10 +16,23 @@ are in the maintainer's development repository, which is not public.
 **GUI checks.** These open a VISIBLE napari window and drive it; an
 offscreen window once missed a real OpenGL crash. Since 0.15.0 the window
 has no `min_size_spin`, `workers_spin`, `keep_position_check` or
-`tiff_check` (use `crop_gui.MIN_LEVEL_SIZE`, `WORKERS`, `KEEP_POSITION`,
-and `_crop(False, tiff_only=True)` for *Save as TIFF…*): the older scripts
-that set them (e.g. `tiff_0_10_gui_test.py`, `view_options_gui_test.py`,
-`fixes_0_6_gui_test.py`) check the versions they were written for.
+`tiff_check` (use `crop_gui.MIN_LEVEL_SIZE`, `WORKERS`, `KEEP_POSITION`):
+the older scripts that set them (e.g. `tiff_0_10_gui_test.py`,
+`view_options_gui_test.py`, `fixes_0_6_gui_test.py`) check the versions
+they were written for. **Since 0.24.0** the Output part has two buttons
+that open the crop windows, and no output folder field, channel boxes,
+*Overwrite* or *Compress* ticks or *Crop selected* / *Crop all* / *Save
+as TIFF…* buttons. Scripts crop with `panel.crop("zarr" or "tiff",
+all_regions=False, **changes)` (as a crop window would with its starting
+choices; `changes` are `crop_window.CropRequest` fields such as
+`overwrite=True`, `compress=True`, `channels=[0, 2]`, `tiff_level=1`,
+`out_dir=...`), set `panel.output_folder`, and wait while `panel._busy`.
+A file read into memory crops with `"tiff"`. The scripts were updated
+for this in 0.24.0, except `tiff_0_10_gui_test.py` (the TIFF next to a
+crop, replaced in 0.15.0). `demo_movies.py` films the crop windows
+themselves (`crop_in_window`: the window shown modal without blocking, so
+that its frames show it) and drags a region's edges in XZ
+(`drag_edge`, through the view's own drag handler).
 
 **The plugin's environment** (default `napari-plugin-test`) is a clone of
 the tool's environment with the plugin installed. Keep it in step when the
@@ -32,7 +45,7 @@ that the other environment lacks, into
 
 | Script | Checks |
 |---|---|
-| `gui_v03_test.py [IMAGE]` | box lines, 3D masking modes, "open last crop in a new window", crop of a crop |
+| `gui_v03_test.py [IMAGE]` | box lines, 3D masking modes, the last crop in a new window (a button until 0.24.0), crop of a crop |
 | `gui_timelapse_test.py` | a synthetic time-lapse; saves `v03_out/timelapse_XY.png` and `timelapse_3D.png` |
 | `layout_test.py` | splitters, Focus, napari panels, the Auto level label |
 | `fix_check.py TOOL_DIR` | the 2D/3D button error, dragging the right panel |
@@ -51,7 +64,7 @@ that the other environment lacks, into
 | `preview_0_9_gui_test.py OUT_DIR` | 0.9.0 *Preview crop: in the main views*, visible window, embryo demo with the trunk outlined: *Zoom to region*, black bands end at the region's edges, inside black = the crop's own rule (`outline_mask`), slider timing with and without, a slice outside the region, a projection, preview off (12 checks); saves `preview_*.png`. `VC_TOOL` default: the tool folder |
 | `tiff_0_10_gui_test.py OUT_DIR` | 0.10.0 *Also save as TIFF*, visible window, embryo demo with the trunk outlined: the level menu, the TIFF line in the plan text, *Crop selected* writes crop + TIFF (voxels = the crop's level, ImageJ calibration, channels), progress to the end, the report; refused without *Overwrite*; a level the crop lacks gives its coarsest; *Overwrite* deletes the replaced crop's old TIFF and says so; a TIFF over the limit is asked about first (12 checks; dialogs answered by the script); saves `tiff_window.png`. `VC_TOOL` default: the tool folder |
 | `time_0_11_gui_test.py OUT_DIR` | 0.11.0 cropping in time, visible window, synthetic time-lapse (9 timepoints, written into OUT_DIR): t fields as timepoint numbers with times, *every n*, the plan text, *here*, fading of 2D lines and the 3D frame at timepoints not kept, the crop preview black there, *What to load* counting from 1, the crop (timepoints 2, 5, 8; 90 min apart; checked) (8 checks); saves `time_window.png`. `VC_TOOL` default: the tool folder |
-| `files_0_12_gui_test.py OUT_DIR` | 0.12.0 TIFF files in memory, visible window, synthetic TIFFs written into OUT_DIR (Fiji hyperstack, a 2-image OME-TIFF with a 2D movie, a plain stack): the file's *What to load* dialog (images in the file, an unnamed axis as t, calibration fields, memory line, a 2D image without z/3D), a part read into memory at its place, TIFF level hidden and crops .tif/.ome.tif, a zstd crop checked OK, *What to load…* reading again with the region kept, a 2D movie XY-only (no z row, no 3D) and its crop (every 2nd frame, OME-TIFF), four views again for a 3D image, *Open last crop* on a TIFF (14 checks); saves `files_window.png`, `flat_window.png`. `VC_TOOL` default: the tool folder |
+| `files_0_12_gui_test.py OUT_DIR` | 0.12.0 TIFF files in memory, visible window, synthetic TIFFs written into OUT_DIR (Fiji hyperstack, a 2-image OME-TIFF with a 2D movie, a plain stack): the file's *What to load* dialog (images in the file, an unnamed axis as t, calibration fields, memory line, a 2D image without z/3D), a part read into memory at its place, TIFF level hidden and crops .tif/.ome.tif, a zstd crop checked OK, *What to load…* reading again with the region kept, a 2D movie XY-only (no z row, no 3D) and its crop (every 2nd frame, OME-TIFF), four views again for a 3D image, the TIFF crop opened in a new window (until 0.24.0 with *Open last crop*) (14 checks); saves `files_window.png`, `flat_window.png`. `VC_TOOL` default: the tool folder |
 | `plugin_gui_test.py OUT_DIR` | 0.13.0 napari plugin, visible windows, run in the environment with the plugin installed (`napari-plugin-test`): npe2 finds it, napari starts without importing the tool, the sample, *Layers › Data › Crop selected layers…* greyed out without a selection, *Plugins › Volume Cropper* (a small panel; the window's layers and buttons untouched), *Crop the selected layers* → a new window with one 3-channel image, a zstd OME-TIFF crop checked, closing forgets the window, the Layers › Data command through napari's app-model (napari passes the viewer), *File › IO Utilities › Open in a new window*, no private-API warnings, *Use this window…* in a second window (warning answered); saves `plugin_panel.png`, `plugin_tool_window.png` (synthetic data) |
 | `plugin_install_test.py TOOL_DIR WORK_DIR [ENV] [--keep]` | 0.13.0 installing the plugin (no windows shown): a copy of TOOL_DIR in "WORK_DIR/vc copy (with spaces)" stands in for the shared folder; `volume_cropper.bat --install-plugin` into ENV (default `napari-plugin-test`): only `napari_volume_cropper` mapped, `PYTHONDONTWRITEBYTECODE` set in the environment, nothing written into the copy; npe2 finds it and napari starts with it; a new module and a changed manifest work without a reinstall; napari starts with the folder gone; `bash volume_cropper.sh --install-plugin` (Git Bash); `--uninstall-plugin`. Afterwards ENV has the plugin from TOOL_DIR again (unless `--keep`) |
 | `readers_0_15_check.py` | 0.15.0, no window: the readers on LIF and CZI files of your own (`readers_0_15_check.py FILE …`): scenes, axes, calibration, a part through `load()` equal to the library's own read |
@@ -62,6 +75,9 @@ that the other environment lacks, into
 | `seeds_threshold_curve.py` | (no window) the size of each demo embryo's seed piece, and its share of own voxels, at 24 thresholds from the automatic one down to the growing floor: why 0.16.0 chooses a seed's threshold the MSER way (embryos 1, 4, 6 stable until they join the tissue; 2, 3, 5 join before they are whole) |
 | `seeds_all_embryos.py [TOOL]` | (no window) a seed on each demo embryo, growing off and on: share held, region volume against the true box, other embryos in it, time |
 | `levels_zoom_0_22_gui_test.py OUT_DIR` | 0.22.0 Levels *zoom to min–max*, visible window, embryo demo, settings file of its own in OUT_DIR: the tick box fits its row (also in Settings); 25 % room, finer bins, all voxels still counted; real drags beyond the edge (axis still while dragging, follows on release, a second drag goes further); typed min and auto-contrast move the axis; the time to follow on *whole image*; unticking; saves `levels_zoom_*.png`, `settings_dialog.png` |
+| `ui_revamp_0_24_gui_test.py OUT_DIR` | 0.24.0 UI revamp, Phase 1 (the user's feedback of 2026-12-03), visible window, embryo demo: no *Read* line, *J* line or *Open last crop* button; a region's editable rectangle on its solid line in XY, XZ, YZ; real key presses on XY (R, S, P work; E, L, Shift+L, T, 7, F, B, Ctrl+C, Ctrl+V do nothing); the status bar: position on the left (XY, XZ, YZ) and the keys on the right at once (it moves the REAL mouse pointer and puts it back; the window stays on top during the check, since Windows does not let a background program bring it to the front; leave the mouse alone); Max waits for a depth; the status after a crop without "checked"; saves `select_frame.png`, `status_bar_xz.png`, `projection_waiting.png`, `crop_done.png`; own settings file in OUT_DIR. 24/24 on 2026-12-03 (its first run found the window closing on any key press, fixed). `VC_TOOL` default: the tool folder |
+| `ui_revamp_0_24_phase2_gui_test.py OUT_DIR` | 0.24.0 UI revamp, Phase 2, visible window, embryo demo: no cache, Link or napari panels controls in View, no plan text or 3D-dot help; Settings in tabs (Window, View, Autocropper, Output; *Crop windows* since Phase 4), the Window tab's controls, *Show the Ranges part* applied at OK; the Levels readout as a tooltip near a limit line; the status bar over XY, XZ, YZ: z, y, x with the unit once, every channel's value, *(level N)* only when not level 0; the 3D view's short tip; no panel tooltip over 2 sentences or 200 characters. Moves the REAL mouse pointer (and puts it back); window on top; leave the mouse alone. Saves `settings_window_tab.png`, `ranges_shown.png`, `levels_tooltip.png` (a screen grab), `status_bar_xy.png`, `status_bar_xz.png`; own settings file in OUT_DIR. `VC_TOOL` default: the tool folder |
+| `ui_revamp_0_24_phase34_gui_test.py OUT_DIR` | 0.24.0 UI revamp, Phases 2b, 3 and 4, visible window, embryo demo and a small synthetic TIFF: with the REAL mouse (pointer moved and left button pressed, Windows only) the pointer's arrows over a region's edge and centre, and drags of the right edge and the top left corner in XY and of the centre in XZ (only those sides move; the panel hears it); the XZ/YZ resolution list (Like XY, Auto, levels with z × y × x voxel sizes), a zoom out that makes XY show a coarser level, followed by XZ and YZ with Like XY, every level again with Auto; the Output part's two buttons (no folder or ticks), Save regions next to Load regions; both crop windows opened by their buttons and answered by the script: starting choices, an OME-Zarr crop of channels 0 and 2, TIFFs of a region and the whole image at level 2 (zstd), a refusal without Overwrite shown over the window; the Settings *Crop windows* tab; the OME-Zarr button greyed out for a TIFF file. Window on top; leave the mouse alone. Saves `edges_2d.png`, `side_like_xy.png`, `output_part.png`, `zarr_window.png`, `tiff_window.png`, `settings_crop_windows.png`; own settings file in OUT_DIR. `VC_TOOL` default: the tool folder |
 | `plugin_prototype_gui_test.py OUT_DIR [TIFF]` | the plugin prototype (branch `plugin-prototype`, 2026-11-07; superseded by `plugin_gui_test.py`) |
 
 `gui_v03_test.py`, `gui_timelapse_test.py`, `repro_hide.py` and
@@ -94,8 +110,13 @@ demo image and gives its tails' geometry.
 `guide_screenshots.py`: the user guide's pictures (synthetic demo only:
 the embryo demo, its trunk outlined from the true shape; the tails demo for
 a wand copy), written into `docs/images` of the copy in `VC_TOOL` (default:
-the tool folder it is in): `load_dialog.png`, `main_window.jpg`, `outlines_xy.jpg`
-(plus the wand pictures for a wand copy); then rebuild the PDF with
+the tool folder it is in): `load_dialog.png`, `main_window.jpg`,
+`outlines_xy.jpg`, `levels.png`, `region_3d.png`, `settings.png` (the
+*Window* tab), (0.24.0) `region_2d.png` (the selected region's dots in
+XZ), `crop_window_zarr.png` and `crop_window_tiff.png`, then
+`autocropper_moving.jpg` and `autocropper_split.jpg` (plus the wand
+pictures for a wand copy; `GUIDE_ONLY=<part of a name>` saves only
+those); then rebuild the PDF with
 `python docs/build_user_guide.py` there. Once (2026-10-27), on the wand
 version, Python crashed with an access violation while exiting after all
 pictures were saved; the pictures were fine.

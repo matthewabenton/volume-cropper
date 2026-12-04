@@ -100,16 +100,16 @@ print(f"crop levels {plan.level_indices}, image levels {len(image.levels)}")
 combo = w.tiff_level_combo
 check("level menu: one entry per image level, off until ticked",
       combo.count() == len(image.levels) and not combo.isEnabled()
-      and "TIFF" not in w.plan_label.text(),
+      and "TIFF" not in w.plan_summary(),
       str([combo.itemText(i) for i in range(combo.count())]))
 w.tiff_check.setChecked(True)
 combo.setCurrentIndex(1)
 pump(1)
 size = vc.tiff_bytes(plan, image.levels[0].array.dtype, 1)
 check("plan text shows the TIFF's level and size",
-      combo.isEnabled() and "TIFF: level 1" in w.plan_label.text()
-      and vc.format_bytes(size) in w.plan_label.text(),
-      repr(w.plan_label.text().splitlines()[-1]))
+      combo.isEnabled() and "TIFF: level 1" in w.plan_summary()
+      and vc.format_bytes(size) in w.plan_summary(),
+      repr(w.plan_summary().splitlines()[-1]))
 
 # --- Crop with TIFF ------------------------------------------------------------
 w.out_edit.setText(str(CROPS))
@@ -122,7 +122,7 @@ status = w.status.text()
 print("status:", status.replace("\n", " | "))
 check("report names the TIFF and its check",
       "embryo_tissue_demo_trunk_level1.tif: level 1" in status
-      and "Each TIFF was checked against its crop" in status
+      and not w.last_results[-1].tiff_problems   # (0.24.0)
       and "CHECK FAILED" not in status and not messages, str(messages))
 check("progress bar at the end", w.progress_bar.value() == 1000,
       str(w.progress_bar.value()))
@@ -160,9 +160,9 @@ if last > plan.level_indices[-1]:
     pump(1)
     have = plan.level_indices[-1]
     check("a level the crop lacks: its coarsest, said in the plan text",
-          f"TIFF: level {have}" in w.plan_label.text()
-          and f"this crop has no level {last}" in w.plan_label.text(),
-          repr(w.plan_label.text().splitlines()[-1]))
+          f"TIFF: level {have}" in w.plan_summary()
+          and f"this crop has no level {last}" in w.plan_summary(),
+          repr(w.plan_summary().splitlines()[-1]))
     w.overwrite_check.setChecked(True)
     messages.clear()
     seconds = crop_and_wait()

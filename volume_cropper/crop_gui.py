@@ -28,21 +28,27 @@ How to use it:
    object on a few slices of any view (on a projection: its silhouette), or
    a rectangle (R) for a plain box; "Finish region" when done. Drawing goes
    into the selected region (a new one if none is selected). XY sets y and
-   x, XZ sets z and x, YZ sets y and z. Fine-tune with the number fields.
+   x, XZ sets z and x, YZ sets y and z. Drag the selected region's edges
+   (0.24.0: also in the 2D views), or type its ranges (the Ranges part,
+   shown when switched on in Settings).
 3. Hover over a 2D view and press J to move the other views to that point.
 4. In 3D the regions are wireframes, and "Clip 3D to selected region" shows
    only what will be cropped.
-5. Choose an output folder and press "Crop selected" or "Crop all".
-   "Save regions" writes a CSV (a "boxes file") that examples/volume_cropper.ipynb
-   can use to run large crops on the cluster.
-6. "Open last crop in a new window" opens the result in a second, complete
-   Volume Cropper window, to check it or to crop it further.
+5. (0.24.0) "Crop and save as OME-Zarr…" or "Crop and save as TIFF…"
+   (Output) open a crop window (crop_window.py): output folder, channels,
+   the regions to crop (for a TIFF also the whole image), the TIFF's
+   resolution and compression, Overwrite earlier crops. "Save regions…"
+   (Crop regions) writes a CSV (a "boxes file") that
+   examples/volume_cropper.ipynb can use to run large crops on the cluster.
+6. A crop opens with "Open…" like any image (0.24.0: "Open last crop in a
+   new window" is gone, the user's wish).
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
+import dataclasses
 import faulthandler
 import functools
 import shutil
@@ -64,7 +70,7 @@ from qtpy.QtWidgets import (
     QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QProgressBar,
     QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QToolButton, QVBoxLayout, QWidget)
+    QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from volume_cropper import box_handles
 from volume_cropper import file_images as fi
@@ -76,6 +82,9 @@ from volume_cropper import core as vc
 from volume_cropper.qt_text import QLabel, QMessageBox, escape, literal
 from volume_cropper.autocrop_panel import ObjectFinder
 from volume_cropper.channels_panel import ChannelsPanel
+# (0.24.0) the crop windows of the Output part
+from volume_cropper.crop_window import (TIFF, WHOLE, ZARR, CropItem,
+                                        CropRequest, CropWindow)
 from volume_cropper.levels_panel import LevelsPanel
 from volume_cropper.load_dialog import FileLoadDialog, LoadChoice, LoadDialog
 
@@ -253,24 +262,24 @@ class CropWidget(QWidget):
         self._fresh: tuple | None = None
         self.range_spins: dict = {}
         self.t_step_spin = None         # "every n-th timepoint" (time-lapse)
-        self.channel_checks: list = []
+        # (0.24.0) the crop windows' output folder: the one last used in
+        # this window ("" until then: Settings, Crop windows tab)
+        self.output_folder = ""
         self._cancel = threading.Event()
         self._worker = None
-        self._last_output: Path | None = None
+        # (0.24.0) the last crop run's results (CropResult per region), for
+        # scripts and tests: the status no longer says "checked OK"
+        self.last_results: list = []
         self._crop_started = 0.0          # time.time() when cropping began
         self._view_state = {"level_2d": 0, "exact": False, "show_3d": False,
-                            "level_3d": 0, "projection": 0, "through": 0}
+                            "level_3d": 0, "projection": 0, "through": 0,
+                            "side": 0, "side_exact": False}       # (0.24.0)
         # (the last accepted state of the view controls, for "No" answers)
-        self._reading = None      # how much opening has read (_watch_reading)
         self._file_choice = None  # what was read of an image file (0.12.0)
         # napari layers the open image was read from (0.13.0, the plugin):
         # "What to load…" reads them again
         self._layer_reader = None
         self._busy = False        # a crop is running
-        self._read_text = ""      # how long reading it into memory took
-        self._read_timer = QTimer(self)
-        self._read_timer.setInterval(500)
-        self._read_timer.timeout.connect(self._show_reading)
         # (0.18.0) undo / redo of the regions' changes (_record_regions):
         # snapshots (text to compare, the regions, the selected one)
         self._undo: list = []
@@ -319,10 +328,9 @@ class CropWidget(QWidget):
         row.addStretch()
         settings_button = _button("Settings…", self._open_settings)
         settings_button.setToolTip(
-            "Your choices for new windows (compression, linked views, exact "
-            "level, napari's panels), the parts of this panel that are "
-            "open, and the memory cache; remembered for your next "
-            "sessions.")
+            "Memory cache, linked views, napari's panels, the parts of this "
+            "panel, and what new windows start with. Remembered for your "
+            "next sessions.")
         row.addWidget(settings_button)
         layout.addLayout(row)
 
@@ -344,12 +352,9 @@ class CropWidget(QWidget):
                        self._choose_tiff_folder)
         open_button.setMenu(menu)
         open_button.setToolTip(
-            "OME-Zarr images are read piece by piece as you look around, "
-            "also zipped ones (.ozx, .zip), whose crops are zipped too. "
-            "Image files (TIFF, and Leica LIF, Zeiss CZI, Nikon ND2, Olympus "
-            "OIR) are read into memory (the part you choose), like opening "
-            "them in Fiji; their crops are saved as TIFF (OME-TIFF for the "
-            "microscope formats).")
+            "Open an OME-Zarr image (also zipped: .ozx, .zip), read piece by "
+            "piece, or an image file (TIFF, LIF, CZI, ND2, OIR), read into "
+            "memory.")
         row.addWidget(open_button)
         self.open_button = open_button        # off while a crop runs
         self.load_button = _button("What to load…", self._change_what_to_load)
@@ -361,32 +366,45 @@ class CropWidget(QWidget):
         inner.addLayout(row)
         self.image_info = _label("No image open.")
         inner.addWidget(self.image_info)
-        self.read_info = _label("")
-        self.read_info.setToolTip(
-            "Data read from disk or network since the image was opened "
-            "(compressed). The window may pause while napari reads.")
-        inner.addWidget(self.read_info)
+        # (0.24.0, the user's wish) no "Read x MB in x s" line any more: the
+        # "Loading…" box shows the amount read while napari reads
         layout.addWidget(group)
 
         group = self._section("view", "View")
         outer = QVBoxLayout(group.body)
-        # (0.16.0) the memory cache first, the user's wish
-        outer.addLayout(self._build_cache_controls())
+        # (0.24.0, the user's wish) the memory cache, Link zoom/pan and
+        # napari's layer panels are in Settings (SettingsDialog, Window tab)
         grid = QGridLayout()
         outer.addLayout(grid)
-        self.level_combo = QComboBox()
-        self.level_combo.setToolTip(
-            "Resolution of the 2D views. Auto: chosen from the zoom.")
-        self.level_combo.activated.connect(lambda _: self._on_level_2d())
-        self.exact_check = QCheckBox("exact level")
-        self.exact_check.setToolTip(
+        exact_tip = (
             "Off: the chosen level is the finest shown; zooming out may still "
             "switch to coarser levels.\nOn: always exactly this level (can be "
             "slow when zoomed out at a fine level).")
+        self.level_combo = QComboBox()
+        self.level_combo.setToolTip(
+            "Resolution of the XY view (each level's voxel size: z × y × x). "
+            "Auto: chosen from the zoom.")
+        self.level_combo.activated.connect(lambda _: self._on_level_2d())
+        self.exact_check = QCheckBox("exact level")
+        self.exact_check.setToolTip(exact_tip)
         self.exact_check.toggled.connect(lambda _: self._on_level_2d())
-        grid.addWidget(QLabel("2D resolution"), 0, 0)
+        grid.addWidget(QLabel("XY resolution"), 0, 0)
         grid.addWidget(self.level_combo, 0, 1)
         grid.addWidget(self.exact_check, 0, 2)
+        # (0.24.0, the user's wish) the side views' own choice; Like XY at
+        # first, so that they no longer read finer levels than XY
+        self.side_combo = QComboBox()
+        self.side_combo.setToolTip(
+            "Resolution of the XZ and YZ views. Like XY: the level XY shows; "
+            "Auto: chosen from the zoom.")
+        self.side_combo.activated.connect(lambda _: self._on_side_level())
+        self.side_exact_check = QCheckBox("exact level")
+        self.side_exact_check.setToolTip(exact_tip)
+        self.side_exact_check.setEnabled(False)
+        self.side_exact_check.toggled.connect(lambda _: self._on_side_level())
+        grid.addWidget(QLabel("XZ/YZ resolution"), 1, 0)
+        grid.addWidget(self.side_combo, 1, 1)
+        grid.addWidget(self.side_exact_check, 1, 2)
         self.show_3d_check = QCheckBox("3D view")
         self.show_3d_check.setToolTip(
             "Off at first: the 3D view reads a whole volume (of the loaded "
@@ -394,18 +412,18 @@ class CropWidget(QWidget):
         self.show_3d_check.toggled.connect(lambda _: self._on_3d())
         self.level_3d_combo = QComboBox()
         self.level_3d_combo.activated.connect(lambda _: self._on_3d())
-        grid.addWidget(self.show_3d_check, 1, 0)
-        grid.addWidget(self.level_3d_combo, 1, 1, 1, 2)
+        grid.addWidget(self.show_3d_check, 2, 0)
+        grid.addWidget(self.level_3d_combo, 2, 1, 1, 2)
         self.clip_check = QCheckBox("Clip 3D to selected region")
         self.clip_check.toggled.connect(self.ortho.set_clip)
-        grid.addWidget(self.clip_check, 2, 0, 1, 2)
+        grid.addWidget(self.clip_check, 3, 0, 1, 2)
         self.planes_check = QCheckBox("slice planes")
         self.planes_check.setToolTip(
             "Outline the 2D views' planes in 3D (blue XY, green XZ, red YZ); "
             "during a projection, the projected slab.")
         self.planes_check.setChecked(True)
         self.planes_check.toggled.connect(self.ortho.set_planes_3d)
-        grid.addWidget(self.planes_check, 2, 2)
+        grid.addWidget(self.planes_check, 3, 2)
         self.mask_combo = QComboBox()
         for text, mode in (("show normally", "show"), ("dim", "dim"),
                            ("grey", "grey"), ("dim and grey", "dimgrey"),
@@ -418,8 +436,8 @@ class CropWidget(QWidget):
             "shows the crop as it will be saved.")
         self.mask_combo.activated.connect(
             lambda _: self.ortho.set_mask_mode(self.mask_combo.currentData()))
-        grid.addWidget(QLabel("Blacked-out voxels (3D)"), 3, 0)
-        grid.addWidget(self.mask_combo, 3, 1, 1, 2)
+        grid.addWidget(QLabel("Blacked-out voxels (3D)"), 4, 0)
+        grid.addWidget(self.mask_combo, 4, 1, 1, 2)
         # (0.18.0, the user's wish) the shape the polygons make, in 3D
         self.outlines_3d_combo = QComboBox()
         for text, mode in ov.OUTLINE_3D_MODES:
@@ -427,11 +445,8 @@ class CropWidget(QWidget):
         self.outlines_3d_combo.setCurrentIndex(
             self.outlines_3d_combo.findData("all"))
         self.outlines_3d_combo.setToolTip(
-            "The shape a region's polygons make (what its crop keeps), as a "
-            "see-through surface in the region's colour in the 3D view: "
-            "for all regions (at first), the selected one, or off. It "
-            "follows "
-            "the polygons when you finish drawing or editing them.")
+            "Show the shape of a region's polygons as a see-through surface "
+            "in the 3D view: for all regions, the selected one, or off.")
         self.outlines_3d_combo.activated.connect(lambda _: self._on_outlines_3d())
         self.outlines_3d_opacity = QDoubleSpinBox()
         self.outlines_3d_opacity.setRange(0.05, 1.0)
@@ -441,9 +456,9 @@ class CropWidget(QWidget):
         self.outlines_3d_opacity.setToolTip("How opaque the surfaces are.")
         self.outlines_3d_opacity.valueChanged.connect(
             lambda _: self._on_outlines_3d())
-        grid.addWidget(QLabel("Outlines in 3D"), 4, 0)
-        grid.addWidget(self.outlines_3d_combo, 4, 1)
-        grid.addWidget(self.outlines_3d_opacity, 4, 2)
+        grid.addWidget(QLabel("Outlines in 3D"), 5, 0)
+        grid.addWidget(self.outlines_3d_combo, 5, 1)
+        grid.addWidget(self.outlines_3d_opacity, 5, 2)
         self.projection_combo = QComboBox()
         for text, mode in (("No projection", "none"), ("Max (MIP)", "max"),
                            ("Mean (average)", "mean")):
@@ -453,34 +468,24 @@ class CropWidget(QWidget):
             "y, YZ along x.")
         self.projection_combo.activated.connect(lambda _: self._on_projection())
         self.through_combo = QComboBox()
+        # (0.24.0, the user's wish) nothing is projected until a depth is
+        # chosen: "whole depth" was preselected, so Max started the largest
+        # read at once
+        self.through_combo.addItem("choose depth…", None)
         self.through_combo.addItem("whole depth", "full")
         self.through_combo.addItem("selected region", "box")
         self.through_combo.addItem("slab around the slice", "slab")
         self.through_combo.addItem("chosen ranges", "range")
         self.through_combo.setToolTip(
-            "What each view projects through: the whole depth loaded, the "
-            "selected region's range, a slab around the slice (it follows "
-            "the slider), or a range per view.\nA polygon drawn on a "
-            "projection is a silhouette through that depth.")
+            "What each view projects through; the projection starts once a "
+            "depth is chosen. A polygon drawn on a projection is a "
+            "silhouette through that depth.")
         self.through_combo.setEnabled(False)
         self.through_combo.activated.connect(lambda _: self._on_projection())
-        grid.addWidget(QLabel("2D projection"), 5, 0)
-        grid.addWidget(self.projection_combo, 5, 1)
-        grid.addWidget(self.through_combo, 5, 2)
-        grid.addWidget(self._build_projection_options(), 6, 0, 1, 3)
-        self.link_check = QCheckBox("Link zoom/pan of the 2D views")
-        self.link_check.setChecked(True)
-        self.link_check.toggled.connect(self._on_link)
-        grid.addWidget(self.link_check, 7, 0, 1, 3)
-        self.napari_panels_check = QCheckBox("napari's layer panels (left)")
-        self.napari_panels_check.setChecked(False)
-        self.napari_panels_check.setToolTip(
-            "napari's own layer list and layer controls, left of the views. "
-            "Off at first (0.18.0): the panel has the controls needed "
-            "(Channels, Levels, the drawing tools under Crop regions), and "
-            "the views get more room.")
-        self.napari_panels_check.toggled.connect(self._show_napari_panels)
-        grid.addWidget(self.napari_panels_check, 8, 0, 1, 3)
+        grid.addWidget(QLabel("2D projection"), 6, 0)
+        grid.addWidget(self.projection_combo, 6, 1)
+        grid.addWidget(self.through_combo, 6, 2)
+        grid.addWidget(self._build_projection_options(), 7, 0, 1, 3)
         # (0.18.0) the channels' show tick boxes moved to the Channels part
         row = QHBoxLayout()                     # less on screen when crowded
         row.addWidget(QLabel("Show:"))
@@ -503,18 +508,16 @@ class CropWidget(QWidget):
         self.marks_check = QCheckBox("× marks")
         self.marks_check.setChecked(True)
         self.marks_check.setToolTip(
-            "The small × marks on the selected region: where its polygons "
-            "in the other views cross this slice (an outline drawn here "
-            "should meet them). Where they crowd, only some are shown; "
-            "zoom in to see the others.")
+            "Small × marks where the selected region's polygons in the other "
+            "views cross this slice. Where they crowd, only some are shown.")
         self.marks_check.toggled.connect(self.ortho.set_marks)
         row.addWidget(self.marks_check)
         row.addStretch()
-        grid.addLayout(row, 9, 0, 1, 3)
-        grid.addLayout(self._build_shading_controls(), 10, 0, 1, 3)
-        grid.addLayout(self._build_preview_controls(), 11, 0, 1, 3)
-        grid.addWidget(_label(
-            "J over a 2D view: move the other views there."), 12, 0, 1, 3)
+        grid.addLayout(row, 8, 0, 1, 3)
+        grid.addLayout(self._build_shading_controls(), 9, 0, 1, 3)
+        grid.addLayout(self._build_preview_controls(), 10, 0, 1, 3)
+        # (0.24.0, the user's wish) no "J over a 2D view…" line: the J key
+        # is in the status bar's key list (ortho_views.TOOL_HELP)
         layout.addWidget(group)
 
         # (0.18.0) a channel's histogram with numbers, its contrast lines
@@ -583,18 +586,15 @@ class CropWidget(QWidget):
         # Autocropper) can be made a fixed one
         self.fix_button = _button("Fix in place", self._fix_in_place)
         self.fix_button.setToolTip(
-            "The selected region moves with the object over time: make it "
-            "one fixed region that holds all its places (larger if the "
-            "object drifts or grows), e.g. to draw polygons in it.")
+            "Make the selected moving region one fixed region that holds "
+            "all its places, e.g. to draw polygons in it.")
         self.fix_button.setVisible(False)
         inner.addWidget(self.fix_button)
         self.box_list = QListWidget()
         self.box_list.setToolTip(
-            "Drawing goes into the selected region (in bold). Click an "
-            "empty part of the list to select none. Untick a region to hide "
-            "it (it is still cropped).\nCtrl+click or Shift+click selects "
-            "several, Ctrl+A all, e.g. to delete them at once; the one "
-            "clicked last is the selected region.")
+            "Drawing goes into the selected region (in bold); untick a "
+            "region to hide it (it is still cropped). Ctrl+click or "
+            "Shift+click selects several, Ctrl+A all.")
         # (0.18.0, the user's wish) several regions can be selected, to
         # delete them at once. The list's signals come in the middle of
         # Qt's own update of the selection, so the panel follows a moment
@@ -637,27 +637,9 @@ class CropWidget(QWidget):
             QShortcut(QKeySequence(keys), self, slot,
                       context=Qt.ShortcutContext.WindowShortcut)
         self._update_undo_buttons()
-        help_label = _label(
-            "Polygon (P) or lasso (Shift+P) on a few slices of any view; on "
-            "a projection it is a silhouette. Rectangle (R): a plain "
-            "rectangular region. "
-            "In 3D, drag the selected region's dots.")
-        help_label.setToolTip(
-            "All polygons of a region make one 3D shape through them, which "
-            "ends at the outermost ones. Solid line: the region as cropped; "
-            "dashed: its outline on this slice; ×: where polygons of the "
-            "other views cross this slice.\nIn the 3D view (0.18.0), the "
-            "selected region has a dot in the middle of each face and one "
-            "in its centre: drag a face's dot to move that face along its "
-            "axis, the centre's to move the region (and its polygons) "
-            "across the screen. Shift: a face's drag resizes the region "
-            "around its centre. Ctrl: round values (steps of about 1 % of "
-            "the image). Up/Down: the face last dragged (or clicked) moves "
-            "one voxel out/in (Shift: 10). Click a region's frame to select "
-            "it. Elsewhere the mouse turns the view. Its polygons still "
-            "shape the region: a face can't go past them in their own "
-            "plane.")
-        inner.addWidget(help_label)
+        # (0.24.0, the user's wish) no help text here: the drawing keys are
+        # in the status bar and the drawing buttons' tips; the 3D dots have
+        # a short tip on the 3D view (ortho_views.TIP_3D)
         # (0.16.0) The polygons part only while the selected region has
         # polygons (see _fill_polygon_list).
         self.polygon_part = QWidget()
@@ -679,9 +661,8 @@ class CropWidget(QWidget):
         self.polygon_list = QListWidget()
         self.polygon_list.setMaximumHeight(80)
         self.polygon_list.setToolTip(
-            "The selected region's polygons. Double-click one to go to its "
-            "slice.\nCtrl+click or Shift+click selects several, Ctrl+A all, "
-            "e.g. to delete them at once (also with the Delete key).")
+            "The selected region's polygons: double-click one to go to its "
+            "slice. Ctrl+click or Shift+click selects several, Ctrl+A all.")
         self.polygon_list.setSelectionMode(              # (0.18.0)
             QAbstractItemView.SelectionMode.ExtendedSelection)
         self.polygon_list.itemDoubleClicked.connect(
@@ -705,11 +686,21 @@ class CropWidget(QWidget):
         ranges = self._section("ranges", "Ranges (start, stop)")
         self.range_grid = QGridLayout(ranges.body)
         inner.addWidget(ranges)
-        self.plan_label = _label("")
-        self.plan_label.setStyleSheet("font-family: Consolas, monospace;")
-        inner.addWidget(self.plan_label)
+        # (0.24.0, the user's wish) no summary of the selected region's crop
+        # below Ranges (plan_summary still makes it); only its warnings show
+        # here, when there are any (polygons that disagree, slow outlines
+        # per timepoint, a region that cannot be cropped)
+        self.warning_label = _label("")
+        self.warning_label.setVisible(False)
+        inner.addWidget(self.warning_label)
         row = QHBoxLayout()
         row.addWidget(_button("Load regions…", self._load_boxes))
+        # (0.24.0, the user's wish) next to Load regions (it was under
+        # Output)
+        save = _button("Save regions…", self._save_boxes)
+        save.setToolTip("Save the regions as a CSV file (a 'boxes file'), "
+                        "e.g. for the notebook or the command line.")
+        row.addWidget(save)
         row.addStretch()
         inner.addLayout(row)
         layout.addWidget(group)
@@ -724,74 +715,44 @@ class CropWidget(QWidget):
             self.object_group.gap_button.setChecked(False))
         layout.addWidget(group)
 
+        # (0.24.0, the user's wish, item 10) two buttons, each opening its
+        # crop window (crop_window.py: folder, channels, regions, TIFF
+        # resolution and compression, overwrite); progress, Cancel and the
+        # result stay here. (0.15.0, the user's choice) No settings for
+        # the smallest level, parallel workers or keeping the position:
+        # crops keep pyramid levels down to MIN_LEVEL_SIZE voxels, copy
+        # with WORKERS threads and keep their position (they overlay the
+        # full image); the notebook and the command line offer all three.
         group = self._section("output", "Output")
         inner = QVBoxLayout(group.body)
         row = QHBoxLayout()
-        self.out_edit = QLineEdit()
-        self.out_edit.setPlaceholderText("folder for the cropped .zarr files")
-        row.addWidget(self.out_edit)
-        row.addWidget(_button("Browse…", self._choose_output))
-        inner.addLayout(row)
-        # (0.16.0) which channels the selected region's crop keeps, and
-        # saving the regions, here with the output (the user's wish)
-        self.channel_row = QHBoxLayout()
-        inner.addLayout(self.channel_row)
-        row = QHBoxLayout()
-        save = _button("Save regions…", self._save_boxes)
-        save.setToolTip("Save the regions as a CSV file (a 'boxes file'), "
-                        "e.g. for the notebook or the command line.")
-        row.addWidget(save)
+        self.zarr_button = _button("Crop and save as OME-Zarr…",
+                                   lambda: self._open_crop_window(ZARR))
+        self.tiff_button = _button("Crop and save as TIFF…",
+                                   lambda: self._open_crop_window(TIFF))
+        self.tiff_button.setToolTip(
+            "A TIFF for Fiji of each region ticked, or of the whole image "
+            "(an ImageJ hyperstack with its voxel size, channel names and "
+            "colours).")
+        for button in (self.zarr_button, self.tiff_button):
+            button.setEnabled(False)                 # (until an image opens)
+            row.addWidget(button)
         row.addStretch()
         inner.addLayout(row)
-        # (0.15.0, the user's choice) No settings for the smallest level,
-        # parallel workers or keeping the position any more: crops keep
-        # pyramid levels down to MIN_LEVEL_SIZE voxels, copy with WORKERS
-        # threads and keep their position (they overlay the full image);
-        # the notebook and the command line still offer all three.
-        self.overwrite_check = QCheckBox("Overwrite earlier crops")
-        self.overwrite_check.setToolTip(
-            "Replace earlier crops of the same regions (only crops made by "
-            "this tool). Their TIFFs are deleted first, so that no TIFF "
-            "shows an old region next to the new crop.")
-        inner.addWidget(self.overwrite_check)
-        inner.addLayout(self._build_tiff_controls())
         row = QHBoxLayout()
-        self.crop_selected_button = _button("Crop selected",
-                                            lambda: self._crop(False))
-        self.crop_all_button = _button("Crop all", lambda: self._crop(True))
-        self.tiff_button = _button("Save as TIFF…",
-                                   lambda: self._crop(False, tiff_only=True))
-        self.tiff_button.setToolTip(
-            "Save the selected region as a TIFF for Fiji (ilastik reads it "
-            "too), at the TIFF resolution above, without making an OME-Zarr "
-            "crop: <image>_<region>_level<k>.tif in the output folder, an "
-            "ImageJ hyperstack with the voxel size, frame interval, channel "
-            "names and colours, and the region's record (Fiji: Image > Show "
-            "Info). It is checked against the image.\nOver 4 GB a TIFF uses "
-            "ImageJ's own large-file layout: Fiji opens it with File > Open, "
-            "other programs may show only its first plane.")
+        self.progress_bar = QProgressBar()
+        row.addWidget(self.progress_bar, 1)
         self.cancel_button = _button("Cancel", self._cancel_crop)
         self.cancel_button.setEnabled(False)
         self.cancel_button.setToolTip(
-            "Stop cropping after the parts being written. The crop being "
-            "written is left incomplete; crop it again with 'Overwrite "
-            "earlier crops' to replace it.")
-        for button in (self.crop_selected_button, self.crop_all_button,
-                       self.cancel_button):
-            row.addWidget(button)
+            "Stop after the parts being written. The crop being written is "
+            "left incomplete: crop it again with 'Overwrite earlier crops'.")
+        row.addWidget(self.cancel_button)
         inner.addLayout(row)
-        row = QHBoxLayout()               # (its own row: no squeezing)
-        row.addWidget(self.tiff_button)
-        row.addStretch()
-        inner.addLayout(row)
-        self.progress_bar = QProgressBar()
-        inner.addWidget(self.progress_bar)
         self.status = _label("")
         inner.addWidget(self.status)
-        self.open_last_button = _button("Open last crop in a new window",
-                                        self._open_last_crop)
-        self.open_last_button.setEnabled(False)
-        inner.addWidget(self.open_last_button)
+        # (0.24.0, the user's wish) no "Open last crop in a new window":
+        # crops open with Open… like any image
         layout.addWidget(group)
         layout.addStretch()
         self._show_selected()
@@ -806,48 +767,57 @@ class CropWidget(QWidget):
 
     def _open_settings(self):
         dialog = SettingsDialog(self)
+        # deleted once its values are read (it is a child of this window,
+        # so it would otherwise stay in memory, with its cache timer)
+        dialog.finished.connect(lambda _result: dialog.deleteLater())
         if not dialog.exec():
             return
+        # everything read from the dialog first: a warning box below runs an
+        # event loop of its own, in which the dialog may be deleted
         values = dialog.values()
+        cache = dialog.cache_spin.value()
         problem = settings.save(values)
         if problem:
             QMessageBox.warning(self, "Settings", problem)
         # napari's memory cache: compared with napari's own setting (another
-        # window or napari's Preferences may have changed it since this
-        # window's spin box was set), then shown in every window
-        cache = dialog.cache_spin.value()
+        # window or napari's Preferences may have changed it since the
+        # dialog was opened), changed only if it differs
         dask = _dask_settings()
         if abs(cache - (dask.cache if dask.enabled else 0.0)) > 1e-9:
-            self._on_cache_size(cache)
+            _set_cache_size(cache)
         for _viewer, widget in list(_WINDOWS):
             try:
-                widget.cache_spin.blockSignals(True)
-                widget.cache_spin.setValue(cache)
-                widget.cache_spin.blockSignals(False)
                 widget._apply_settings(values)
             except RuntimeError:             # a window being closed
                 pass
 
     def _apply_settings(self, values: dict, new_window: bool = False):
-        """Settings to this window: the parts open and the tool's layers in
-        napari's list; and, for a new window or one without an image, the
-        ticks of napari's panels, Compress TIFFs, Link zoom/pan and exact
-        level (the dialog's "New windows start with": a window with an
-        image keeps what was chosen in it; the review of 2026-11-08 found
-        OK resetting its zoom and its Compress TIFFs)."""
+        """Settings to this window.
+
+        Always (0.24.0: for every open window at once, the user's choice):
+        the parts open, the Ranges part shown or not, the tool's layers in
+        napari's list, Link zoom/pan and napari's layer panels. Only for a
+        new window or one without an image: exact level and the start
+        options (a window with an image keeps what was chosen in it).
+        (0.24.0) The crop windows read their start (Crop windows tab) each
+        time they open."""
         self._settings = values
         for key, section in self.sections.items():
             section.set_open(values["sections"].get(key, True))
+        # (0.24.0, the user's wish) the Ranges part only when switched on
+        self.sections["ranges"].setVisible(values["show_ranges"])
         self._hide_tool_layers()
+        self._show_napari_panels(values["napari_layer_panels"])
+        # re-linking resets the zoom: only when it changes (the review of
+        # 2026-11-08 found OK resetting the zoom of a window with an image)
+        if values["link_views"] != self.ortho.link_cameras:
+            self._on_link(values["link_views"])
         if not (new_window or self.image is None):
             return
-        self.napari_panels_check.setChecked(values["napari_layer_panels"])
-        self._show_napari_panels(values["napari_layer_panels"])
-        self.link_check.setChecked(values["link_views"])
-        self.compress_check.setChecked(values["compress_tiffs"])
-        self.exact_check.blockSignals(True)
-        self.exact_check.setChecked(values["exact_level"])
-        self.exact_check.blockSignals(False)
+        for check in (self.exact_check, self.side_exact_check):   # (0.24.0)
+            check.blockSignals(True)
+            check.setChecked(values["exact_level"])
+            check.blockSignals(False)
         self._apply_start_options(values)
 
     def _apply_start_options(self, values: dict):
@@ -989,7 +959,7 @@ class CropWidget(QWidget):
         self.t_step_spin.setToolTip(
             "Keep every n-th timepoint of the region, starting with its "
             "first (1 = all). The crop's frame interval is then n times the "
-            "image's. Region lines are faded at timepoints not kept.")
+            "image's.")
         self.t_step_spin.valueChanged.connect(self._on_t_step_changed)
         self.range_grid.addWidget(self.t_step_spin, row, 5)
         self._show_t_times()
@@ -1154,14 +1124,9 @@ class CropWidget(QWidget):
         self.preview_combo.addItem("off", "off")
         self.preview_combo.addItem("in the main views", "main")
         self.preview_combo.setToolTip(
-            "Show the selected region as it will be cropped: in the 2D "
-            "views, everything the crop does not contain on the slice shown "
-            "is black (outside the region, and the voxels set to 0).\nOn a "
-            "projection (2D projection: max or mean), the views show the "
-            "projection of exactly what the crop keeps: only the region's "
-            "depth, without the voxels its polygons set to 0. A large "
-            "region is read at a coarser level for it (the line below "
-            "says which).")
+            "Show the selected region as it will be cropped: what the crop "
+            "leaves out is black in the 2D views. Over a projection, the "
+            "views project only what the crop keeps.")
         self.preview_combo.activated.connect(
             lambda _: self.ortho.set_preview(
                 self.preview_combo.currentData() == "main"))
@@ -1187,124 +1152,15 @@ class CropWidget(QWidget):
         self.preview_info.setText(text)
         self.preview_info.setVisible(bool(text))
 
-    def _build_tiff_controls(self):
-        """The TIFF resolution for "Save as TIFF…" (0.15.0; it was the
-        level of "Also save as TIFF", 0.10.0) on a row of its own, so that
-        the voxel sizes can be read, and "Compress TIFFs"."""
-        layout = QVBoxLayout()
-        row = QHBoxLayout()
-        self.tiff_level_label = QLabel("TIFF resolution")
-        row.addWidget(self.tiff_level_label)
-        self.tiff_level_combo = QComboBox()
-        self.tiff_level_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.tiff_level_combo.setToolTip(
-            "The resolution 'Save as TIFF…' saves, with its voxel size (z × "
-            "y × x): full resolution, or a level of the image's pyramid, each "
-            "about 2 or 4 times coarser. A small region with fewer levels "
-            "gives its coarsest.")
-        self.tiff_level_combo.currentIndexChanged.connect(
-            self._on_tiff_changed)
-        row.addWidget(self.tiff_level_combo, 1)
-        self.tiff_row = row
-        layout.addLayout(row)
-        self.compress_check = QCheckBox("Compress TIFFs (zstd)")
-        self.compress_check.setToolTip(
-            "Lossless zstd compression with the predictor (each pixel stored "
-            "as its difference to its neighbour): TIFFs about half the size "
-            "or smaller, but slower to open in Fiji.\nFiji opens compressed "
-            "TIFFs through Bio-Formats: a Fiji TIFF (.tif) then shows the "
-            "Bio-Formats dialog; an OME-TIFF (.ome.tif) always opens "
-            "through Bio-Formats anyway.\nFor a TIFF file, it starts ticked "
-            "if the file itself is compressed.")
-        self.compress_check.toggled.connect(self._on_tiff_changed)
-        layout.addWidget(self.compress_check)
-        return layout
-
-    def _fill_tiff_levels(self):
-        """The TIFF levels of the image: one per pyramid level, with its
-        voxel size (z × y × x); the choice is kept when it exists."""
-        combo = self.tiff_level_combo
-        chosen = max(combo.currentIndex(), 0)
-        combo.blockSignals(True)
-        combo.clear()
-        spatial = [self.image.axis_names.index(a)
-                   for a in vc._spatial_axes(self.image)]
-        unit = display_unit(self.image.unit(self.image.axis_names[spatial[-1]]))
-        for k, level in enumerate(self.image.levels):
-            sizes = " × ".join(f"{level.scale[i]:.3g}" for i in spatial)
-            name = "full resolution" if k == 0 else f"level {k}"
-            combo.addItem(f"{name}: {sizes} {unit}", k)
-        combo.setCurrentIndex(min(chosen, combo.count() - 1))
-        combo.blockSignals(False)
-
-    def _tiff_level(self) -> int | None:
-        """The level "Save as TIFF…" saves, or None (no image; and for a
-        file read into memory, whose crop is itself a TIFF)."""
+    def tiff_level_items(self) -> list[tuple[str, int]]:
+        """(0.24.0) The TIFF window's resolution list: one entry per
+        pyramid level, with its voxel size (z × y × x); none for a file
+        read into memory (its crop is itself the TIFF)."""
         if self.image is None or self.image.in_memory:
-            return None
-        return self.tiff_level_combo.currentData()
-
-    def _on_tiff_changed(self, _=None):
-        self._show_selected()           # the plan text shows the TIFF
-
-    def _build_cache_controls(self):
-        """Memory cache: its size, how much is used, and a Clear button.
-
-        napari keeps the image data it has read in memory (its "dask
-        cache"), so that showing a channel again, going back to a place or
-        switching 3D on again reads nothing. The size is napari's own
-        setting (Preferences → Application → Dask cache), which napari saves
-        between sessions.
-        """
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Memory cache"))
-        self.cache_spin = QDoubleSpinBox()
-        self.cache_spin.setDecimals(1)
-        self.cache_spin.setSingleStep(0.5)
-        self.cache_spin.setSuffix(" GB")
-        self.cache_spin.setRange(0.0, _max_cache_gb())
-        settings = _dask_settings()
-        self.cache_spin.setValue(settings.cache if settings.enabled else 0.0)
-        self.cache_spin.setKeyboardTracking(False)   # apply when typing ends
-        self.cache_spin.setToolTip(
-            "Image data already read are kept in memory up to this size, so "
-            "that showing a channel again, going back to a place or "
-            "switching 3D on again reads nothing. 0 = off. Remembered "
-            "between sessions (napari's Preferences → Application → Dask "
-            "cache). It is napari's own cache, shared by all napari windows "
-            "(also your own, when Volume Cropper runs as a napari plugin).")
-        self.cache_spin.valueChanged.connect(self._on_cache_size)
-        row.addWidget(self.cache_spin)
-        self.cache_info = QLabel()
-        row.addWidget(self.cache_info, 1)
-        clear = _button("Clear cache", self._clear_cache)
-        clear.setToolTip("Forget the data kept for re-use (the views keep "
-                         "what they show now; anything else is read again "
-                         "when needed).")
-        row.addWidget(clear)
-        self._cache_timer = QTimer(self)        # keep the "used" text fresh
-        self._cache_timer.setInterval(2000)
-        self._cache_timer.timeout.connect(self._show_cache)
-        self._cache_timer.start()
-        self._show_cache()
-        return row
-
-    def _on_cache_size(self, gigabytes: float):
-        """Set napari's cache size (napari resizes the cache and saves it)."""
-        settings = _dask_settings()
-        settings.cache = gigabytes
-        settings.enabled = gigabytes > 0
-        self._show_cache()
-
-    def _clear_cache(self):
-        _dask_cache().clear()
-        self._show_cache()
-        self.status.setText("Memory cache cleared.")
-
-    def _show_cache(self):
-        self.cache_info.setText(
-            f"{vc.format_bytes(_dask_cache().total_bytes)} used")
+            return []
+        return [(("full resolution" if k == 0 else f"level {k}")
+                 + f": {voxel_size_text(self.image, k)}", k)
+                for k in range(len(self.image.levels))]
 
     def _choose_tool(self, mode: str):
         """A drawing tool button: that tool in all 2D views."""
@@ -1346,50 +1202,46 @@ class CropWidget(QWidget):
                     and self.ortho.auto_3d() != self.ortho.level_3d_shown()):
                 QTimer.singleShot(0, self._on_3d)
 
-    def _build_channel_controls(self):
-        _clear_layout(self.channel_row)
-        self.channel_checks = []
-        if self.image.channel_axis is None:
-            return
-        label = QLabel("Channels to crop:")
-        label.setToolTip("Which channels the selected region's crop keeps "
-                         "(Show channels, under View, only shows them).")
-        self.channel_row.addWidget(label)
-        for i, label in enumerate(self.image.channel_labels):
-            check = QCheckBox(str(i))
-            check.setToolTip(literal(label))
-            check.setChecked(True)
-            check.toggled.connect(self._on_channels_changed)
-            self.channel_row.addWidget(check)
-            self.channel_checks.append(check)
-        self.channel_row.addStretch()
-
     def _fill_level_combos(self):
         """The View controls, set as the views now are (as chosen in the
-        "What to load" dialog). Only the levels the loaded region uses."""
+        "What to load" dialog). Only the levels the loaded region uses;
+        (0.24.0) each with its voxel size on all three axes (z × y × x), so
+        that a level with even voxels is easy to spot."""
         image, ortho = self.image, self.ortho
         self.level_combo.blockSignals(True)
         self.level_combo.clear()
         self.level_combo.addItem("Auto (from zoom)", None)
+        self.side_combo.blockSignals(True)
+        self.side_combo.clear()
+        self.side_combo.addItem("Like XY", ov.LIKE_XY)
+        self.side_combo.addItem("Auto (from zoom)", None)
         for k in range(ortho.region.n_levels):
-            self.level_combo.addItem(
-                f"level {k} ({image.levels[k].scale[-1]:.3g} µm)", k)
+            text = f"level {k} ({voxel_size_text(image, k)})"
+            self.level_combo.addItem(text, k)
+            self.side_combo.addItem(text, k)
         self.level_combo.setCurrentIndex(
             0 if ortho.level_2d is None else ortho.level_2d + 1)
         self.level_combo.blockSignals(False)
+        self.side_combo.setCurrentIndex(_side_index(ortho.side_level))
+        self.side_combo.blockSignals(False)
         self._fill_3d_combo()
         self.level_3d_combo.setCurrentIndex(
             0 if ortho.level_3d is None else ortho.level_3d + 1)
         # (0.16.0) "exact level" ticked or not as in the settings; it takes
         # effect when a level is chosen (with the question about large
-        # reads, see _on_level_2d)
+        # reads, see _on_level_2d; 0.24.0: both lists)
         exact = bool(self._settings.get("exact_level", False))
-        self.exact_check.blockSignals(True)
-        self.exact_check.setChecked(exact)
-        self.exact_check.setEnabled(ortho.level_2d is not None)
-        self.exact_check.blockSignals(False)
+        fixed = _fixed_level(ortho.side_level)
+        for check, enabled in ((self.exact_check, ortho.level_2d is not None),
+                               (self.side_exact_check, fixed)):
+            check.blockSignals(True)
+            check.setChecked(exact)
+            check.setEnabled(enabled)
+            check.blockSignals(False)
         if exact and ortho.level_2d is not None and not ortho.exact_2d:
             QTimer.singleShot(0, self._on_level_2d)
+        if exact and fixed and not ortho.side_exact:
+            QTimer.singleShot(0, self._on_side_level)
         self.show_3d_check.blockSignals(True)
         self.show_3d_check.setChecked(ortho.show_3d)
         self.show_3d_check.blockSignals(False)
@@ -1401,6 +1253,8 @@ class CropWidget(QWidget):
         self._view_state.update(
             level_2d=self.level_combo.currentIndex(),
             exact=self.exact_check.isChecked(),
+            side=self.side_combo.currentIndex(),
+            side_exact=self.side_exact_check.isChecked(),
             show_3d=ortho.show_3d,
             level_3d=self.level_3d_combo.currentIndex())
 
@@ -1588,11 +1442,21 @@ class CropWidget(QWidget):
             return True
         return answer == "Save regions first" and self._save_boxes()
 
+    def _side_start(self):
+        """(0.24.0) The XZ/YZ resolution a new image starts with (Settings,
+        View tab): ov.LIKE_XY or None (Auto)."""
+        start = self._settings["opening"].get("side_2d", "like_xy")
+        return None if start == "auto" else ov.LIKE_XY
+
     def _ask_what_to_load(self, image, choice: LoadChoice,
                           box_ranges: dict | None = None):
-        """The "What to load" dialog; returns the choice, or None (Cancel)."""
+        """The "What to load" dialog; returns the choice, or None (Cancel).
+        (0.24.0) Its estimate counts XZ and YZ as they will start: the open
+        image's as the window has them, a new one's as in Settings."""
+        side = (self.ortho.side_level if image is self.image
+                else self._side_start())
         dialog = LoadDialog(image, choice, self.ortho.canvas_sizes(),
-                            box_ranges, parent=self)
+                            box_ranges, parent=self, side_level=side)
         if not dialog.exec():
             return None
         return dialog.choice()
@@ -1750,9 +1614,6 @@ class CropWidget(QWidget):
         finally:
             _READING -= 1
             dialog.close()
-        seconds = time.time() - started
-        self._read_text = (f"Read {vc.format_bytes(image.levels[0].array.nbytes)}"
-                           f" into memory in {seconds:.0f} s.")
         return image
 
     def _change_what_to_load(self):
@@ -1805,6 +1666,11 @@ class CropWidget(QWidget):
         ortho.level_2d = (None if choice.level_2d is None
                           else min(choice.level_2d, last))
         ortho.exact_2d = False
+        # (0.24.0) XZ and YZ: a new image starts as set in Settings; the
+        # open one again ("What to load") keeps the window's choice
+        side = ortho.side_level if keep_boxes else self._side_start()
+        ortho.side_level = min(side, last) if _fixed_level(side) else side
+        ortho.side_exact = False
         ortho.level_3d = (None if choice.level_3d is None
                           else min(choice.level_3d, last))
         ortho.show_3d = choice.show_3d
@@ -1816,12 +1682,6 @@ class CropWidget(QWidget):
         self.through_combo.setEnabled(False)
         self._show_projection_options()
         self._view_state.update(projection=0, through=0)
-        if image.in_memory:          # read already: nothing more from disk
-            self._read_timer.stop()
-            self._reading = None
-            self.read_info.setText(self._read_text)
-        else:
-            self._watch_reading()
         # (0.18.0, the user's wish) a "Loading…" box while the views read
         self._start_loading(f"Opening {image.path.name}: loading the "
                             "views…")
@@ -1846,12 +1706,10 @@ class CropWidget(QWidget):
             self.path_edit.setText(str(image.path))
         self.image_info.setText(self._image_summary())
         self._fill_level_combos()
-        self._fill_tiff_levels()
         self._show_output_kind()
         self._levels_shown(ortho._levels_shown)   # "Auto (level N)"
         self._build_range_controls()
         self._build_projection_ranges()
-        self._build_channel_controls()
         self._show_flat()
         self.object_group.image_changed()
         self.load_button.setEnabled(True)
@@ -1866,7 +1724,8 @@ class CropWidget(QWidget):
         flat = self.ortho.flat
         widgets = (self.show_3d_check, self.level_3d_combo, self.clip_check,
                    self.planes_check, self.mask_combo, self.projection_combo,
-                   self.through_combo)
+                   self.through_combo, self.side_combo,
+                   self.side_exact_check)              # (0.24.0) no XZ, YZ
         if flat:
             for widget in widgets:
                 widget.setEnabled(False)
@@ -1875,75 +1734,40 @@ class CropWidget(QWidget):
             self.show_3d_check.setEnabled(True)
             self.projection_combo.setEnabled(True)
             self.planes_check.setEnabled(True)
+            self.side_combo.setEnabled(True)
+            self.side_exact_check.setEnabled(
+                _fixed_level(self.side_combo.currentData()))
             self.show_3d_check.setToolTip(
                 "Off at first: the 3D view reads a whole volume (of the "
                 "loaded region), which takes time.")
 
     def _show_output_kind(self):
-        """What a crop of this image is (0.12.0): an OME-Zarr (with the
-        option to also save a TIFF), or for a file read into memory a TIFF
-        of the file's kind; the controls that do not apply are hidden."""
-        in_memory = self.image is not None and self.image.in_memory
-        # a file's crops are TIFFs already: no "Save as TIFF…" for it
-        for widget in (self.tiff_level_label, self.tiff_level_combo,
-                       self.tiff_button):
-            widget.setVisible(not in_memory)
-        if in_memory:
-            kind = vc.output_suffix(self.image)
-            self.out_edit.setPlaceholderText(
-                f"folder for the cropped {kind} files")
-            # default: compressed if the file itself is
-            self.compress_check.setChecked(
-                self.image.source.get("compression_in_file", "none")
-                not in ("none", None))
+        """What a crop of this image is (0.12.0): an OME-Zarr, or for a
+        file read into memory a TIFF of the file's kind. (0.24.0, the
+        user's wish) "Crop and save as OME-Zarr…" only for an OME-Zarr;
+        its tip names the files it writes (.zarr, or .ozx / .zip for a
+        zipped image, 0.21.0)."""
+        image = self.image
+        zarr = image is not None and not image.in_memory
+        self.zarr_button.setEnabled(zarr and not self._busy)
+        self.tiff_button.setEnabled(image is not None and not self._busy)
+        if zarr:
+            self.zarr_button.setToolTip(
+                f"An OME-Zarr crop ({vc.output_suffix(image)}) of each region "
+                "ticked, with its pyramid levels.")
         else:
-            # (0.21.0) .zarr, or .ozx / .zip for a zipped image
-            self.out_edit.setPlaceholderText(
-                f"folder for the cropped {vc.output_suffix(self.image)} "
-                "files")
-            # (0.16.0) as in the settings
-            self.compress_check.setChecked(
-                bool(self._settings.get("compress_tiffs", False)))
-        self._on_tiff_changed()
+            self.zarr_button.setToolTip(
+                "Only for an OME-Zarr image: a file's crops are TIFFs (Crop "
+                "and save as TIFF…).")
 
-    # --- how much the views read -----------------------------------------------
-
-    def _watch_reading(self):
-        """Count the data read from now on and show it under the image.
-
-        napari reads while it draws, and the window waits meanwhile, so the
-        line is updated in between and settles 3 s after the last read.
-        """
-        read = _bytes_read()
-        if read is None:            # not available on this computer
-            return
-        now = time.time()
-        self._reading = {"start": now, "first": read, "last": read,
-                         "changed": now}
-        self.read_info.setText("Reading…")
-        self._read_timer.start()
-
-    def _show_reading(self):
-        state, read = self._reading, _bytes_read()
-        if state is None or read is None:
-            self._read_timer.stop()
-            return
-        if read != state["last"]:
-            state["last"], state["changed"] = read, time.time()
-        amount = vc.format_bytes(state["last"] - state["first"])
-        if time.time() - state["changed"] > 3:
-            self._read_timer.stop()
-            seconds = state["changed"] - state["start"]
-            self.read_info.setText(f"Read {amount} in {seconds:.0f} s.")
-        else:
-            self.read_info.setText(f"Reading… {amount} so far.")
+    # --- while the views read -------------------------------------------------
 
     def _start_loading(self, text: str):
         """(0.18.0, the user's wish) Say what is being loaded before napari
         reads for the views: a box in the middle of the window and the
         busy pointer, until the window is free again (_check_loading); the
-        line under Image counts what is read. The window can't redraw
-        while napari reads, so the box is painted now, before it starts.
+        box counts what is read. The window can't redraw while napari
+        reads, so the box is painted now, before it starts.
         Not in hidden windows (the tests)."""
         if not self.window().isVisible():
             return
@@ -1955,8 +1779,6 @@ class CropWidget(QWidget):
         self._loading = {"text": text, "start": now, "read": _bytes_read(),
                          "first": _bytes_read(), "changed": now,
                          "tick": now, "free_since": now}
-        if self.image is not None and not self.image.in_memory:
-            self._watch_reading()
         self._loading_notice.show_text(text)
         for _ in range(3):              # paint it before napari starts
             QApplication.processEvents(
@@ -2015,17 +1837,29 @@ class CropWidget(QWidget):
             dock.setVisible(show)
 
     def _levels_shown(self, levels: dict):
-        """Show the level in use in the "Auto" entry, e.g. "Auto (level 1)",
-        or per view if they differ ("Auto (XY 1, XZ 2, YZ 1)")."""
+        """Show the level in use in the "Auto" entries, e.g. "Auto (level
+        1)"; (0.24.0) the XZ/YZ list's "Like XY" and "Auto" also, per view
+        if they differ ("Auto (XZ 2, YZ 1)")."""
         text = "Auto (from zoom)"
-        if self.level_combo.currentData() is None and levels:
-            shown = sorted(set(levels.values()))
-            if len(shown) == 1:       # the voxel size is in the view titles
-                text = f"Auto (level {shown[0]})"
-            else:
-                text = "Auto (" + ", ".join(
-                    f"{name} {level}" for name, level in levels.items()) + ")"
+        if self.level_combo.currentData() is None and "XY" in levels:
+            text = f"Auto (level {levels['XY']})"  # voxel size: view titles
         self.level_combo.setItemText(0, text)
+        if self.side_combo.count() < 2:
+            return
+        like, auto = "Like XY", "Auto (from zoom)"
+        side = {n: levels[n] for n in ov.SIDE_VIEWS if n in levels}
+        if side:
+            if len(set(side.values())) == 1:
+                what = f"level {next(iter(side.values()))}"
+            else:
+                what = ", ".join(f"{n} {k}" for n, k in side.items())
+            choice = self.side_combo.currentData()
+            if choice == ov.LIKE_XY:
+                like = f"Like XY ({what})"
+            elif choice is None:
+                auto = f"Auto ({what})"
+        self.side_combo.setItemText(0, like)
+        self.side_combo.setItemText(1, auto)
 
     def _image_summary(self) -> str:
         image = self.image
@@ -2130,45 +1964,127 @@ class CropWidget(QWidget):
         self.ortho.set_outlines_3d(self.outlines_3d_combo.currentData(),
                                    self.outlines_3d_opacity.value())
 
+    def _exact_read_ok(self, level: int, names) -> bool:
+        """Before showing exactly one level in these views: ask if a whole
+        plane of it is large (chunks are read whole)."""
+        cost = max(ov.plane_read_bytes(self.image, level,
+                                       self.ortho.views[n].plane,
+                                       self.ortho.region,
+                                       self.ortho.n_shown())
+                   for n in names)
+        return cost <= LARGE_PLANE_READ or _confirm(
+            self, "Large reads",
+            f"Showing exactly level {level} can read up to "
+            f"{vc.format_bytes(cost)} per view when you zoom out to "
+            "the whole image, because chunks are read whole. That "
+            "can be very slow.\n\nContinue?")
+
     def _on_level_2d(self):
+        """The XY resolution list or its "exact level" box (with Like XY,
+        0.24.0, the XZ and YZ views follow)."""
         if self.image is None:
             return
         level = self.level_combo.currentData()
         exact = self.exact_check.isChecked() and level is not None
         self.exact_check.setEnabled(level is not None)
-        if exact:
-            cost = max(ov.plane_read_bytes(self.image, level,
-                                           self.ortho.views[n].plane,
-                                           self.ortho.region,
-                                           self.ortho.n_shown())
-                       for n in ov.VIEWS_2D)
-            if cost > LARGE_PLANE_READ and not _confirm(
-                    self, "Large reads",
-                    f"Showing exactly level {level} can read up to "
-                    f"{vc.format_bytes(cost)} per view when you zoom out to "
-                    "the whole image, because chunks are read whole. That "
-                    "can be very slow.\n\nContinue?"):
-                self._restore_view_state()
-                return
+        side = self.side_combo.currentData()
+        if exact and not self._exact_read_ok(
+                level, ov.VIEWS_2D if side == ov.LIKE_XY else ["XY"]):
+            self._restore_view_state()
+            return
+        side_changed = False
         if self.ortho.projection != "none":
             answer = self._check_projection(self.ortho.projection,
-                                            self.ortho.project_through, level)
+                                            self.ortho.project_through,
+                                            level, side)
             if answer == "cancel":
                 self._restore_view_state()
                 return
             if answer != "continue":                 # a coarser level instead
-                level, exact = answer, False
-                self.level_combo.setCurrentIndex(level + 1)  # 0 is "Auto"
-                self._set_exact_quietly(False)
+                _, side_changed = self._cap_levels(answer, level, side)
+                level = self.level_combo.currentData()
+                exact = self.exact_check.isChecked() and level is not None
         self._start_loading(                                  # (0.18.0)
             "Loading the 2D views at the resolution for the zoom…"
             if level is None else
             f"Loading level {level} in the 2D views"
             + (" (exactly)…" if exact else "…"))
         self.ortho.set_2d_level(level, exact)
+        if side_changed:
+            self.ortho.set_side_level(self.side_combo.currentData(), False)
         self._levels_shown(self.ortho._levels_shown)     # the "Auto" text
-        self._view_state.update(level_2d=self.level_combo.currentIndex(),
-                                exact=self.exact_check.isChecked())
+        self._remember_levels()
+
+    def _on_side_level(self):
+        """(0.24.0, the user's wish) The XZ/YZ resolution list or its
+        "exact level" box."""
+        if self.image is None:
+            return
+        level = self.side_combo.currentData()
+        fixed = _fixed_level(level)
+        exact = self.side_exact_check.isChecked() and fixed
+        self.side_exact_check.setEnabled(fixed)
+        if exact and not self._exact_read_ok(level, ov.SIDE_VIEWS):
+            self._restore_view_state()
+            return
+        xy_changed = False
+        if self.ortho.projection != "none":
+            answer = self._check_projection(
+                self.ortho.projection, self.ortho.project_through,
+                self.level_combo.currentData(), level)
+            if answer == "cancel":
+                self._restore_view_state()
+                return
+            if answer != "continue":                 # a coarser level instead
+                xy_changed, _ = self._cap_levels(
+                    answer, self.level_combo.currentData(), level)
+                level = self.side_combo.currentData()
+                exact = self.side_exact_check.isChecked() and \
+                    _fixed_level(level)
+        self._start_loading(
+            "Loading the XZ and YZ views at XY's level…"
+            if level == ov.LIKE_XY else
+            "Loading the XZ and YZ views at the resolution for the zoom…"
+            if level is None else
+            f"Loading level {level} in the XZ and YZ views"
+            + (" (exactly)…" if exact else "…"))
+        if xy_changed:
+            self.ortho.set_2d_level(self.level_combo.currentData(), False)
+        self.ortho.set_side_level(level, exact)
+        self._levels_shown(self.ortho._levels_shown)
+        self._remember_levels()
+
+    def _remember_levels(self):
+        """The resolution lists as now accepted (for "No" answers)."""
+        self._view_state.update(
+            level_2d=self.level_combo.currentIndex(),
+            exact=self.exact_check.isChecked(),
+            side=self.side_combo.currentIndex(),
+            side_exact=self.side_exact_check.isChecked())
+
+    def _cap_levels(self, k: int, xy, side) -> tuple[bool, bool]:
+        """(0.24.0) A large projection's "Use level k instead": set the XY
+        and the XZ/YZ lists to level k where their views would use a finer
+        one (Like XY follows XY). Only the lists, quietly; returns whether
+        each list changed, for the caller to apply."""
+        levels = self._projection_levels(xy, side)
+        xy_changed = levels["XY"] < k
+        if xy_changed:
+            self.level_combo.blockSignals(True)
+            self.level_combo.setCurrentIndex(k + 1)          # 0 is "Auto"
+            self.level_combo.blockSignals(False)
+            self._set_exact_quietly(False)
+        side_changed = side != ov.LIKE_XY and min(
+            levels[n] for n in ov.SIDE_VIEWS) < k
+        if side_changed:
+            self.side_combo.blockSignals(True)
+            self.side_combo.setCurrentIndex(_side_index(k))
+            self.side_combo.blockSignals(False)
+            self.side_exact_check.blockSignals(True)
+            self.side_exact_check.setChecked(False)
+            self.side_exact_check.blockSignals(False)
+            self.side_exact_check.setEnabled(True)
+        return xy_changed, side_changed
 
     def _set_exact_quietly(self, checked: bool):
         """Set the "exact level" box without triggering its handler."""
@@ -2181,15 +2097,31 @@ class CropWidget(QWidget):
         if self.image is None:
             return
         mode = self.projection_combo.currentData()
+        if mode == "none" and self.through_combo.currentIndex() != 0:
+            # (0.24.0) back to slices: the depth is chosen afresh next time
+            self.through_combo.blockSignals(True)
+            self.through_combo.setCurrentIndex(0)      # "choose depth…"
+            self.through_combo.blockSignals(False)
         through = self.through_combo.currentData()
         self.through_combo.setEnabled(mode != "none")
         self._show_projection_options()
+        if mode != "none" and through is None:
+            # (0.24.0, the user's wish) Max or Mean without a depth yet:
+            # nothing is read until one is chosen; the views show slices
+            # (also when "choose depth…" is picked again during one)
+            if self.ortho.projection != "none":
+                self._start_loading("Loading the 2D views (slices)…")
+                self.ortho.set_projection("none", self.ortho.project_through)
+            self._view_state.update(
+                projection=self.projection_combo.currentIndex(), through=0)
+            return
         # the slab's thickness and the chosen ranges (used when chosen)
         self.ortho.slab_thickness = self.slab_spin.value()
         self.ortho.project_ranges = self._projection_ranges()
         if mode != "none":
-            answer = self._check_projection(mode, through,
-                                            self.level_combo.currentData())
+            xy, side = (self.level_combo.currentData(),
+                        self.side_combo.currentData())
+            answer = self._check_projection(mode, through, xy, side)
             if answer == "cancel":
                 self._restore_view_state()
                 return
@@ -2198,27 +2130,42 @@ class CropWidget(QWidget):
             self._start_loading(                              # (0.18.0)
                 f"Computing the {name} in the 2D views…")
             if answer != "continue":      # cap the 2D views at a coarser level
-                self.level_combo.blockSignals(True)
-                self.level_combo.setCurrentIndex(answer + 1)  # 0 is "Auto"
-                self.level_combo.blockSignals(False)
-                self._set_exact_quietly(False)
-                self.ortho.set_2d_level(answer, False)
-                self._view_state.update(level_2d=answer + 1, exact=False)
+                xy_changed, side_changed = self._cap_levels(answer, xy, side)
+                if xy_changed:
+                    self.ortho.set_2d_level(answer, False)
+                if side_changed:
+                    self.ortho.set_side_level(answer, False)
+                self._remember_levels()
         else:
             self._start_loading("Loading the 2D views (slices)…")
-        self.ortho.set_projection(mode, through)
+        # (No projection has no depth: the views keep their last one)
+        self.ortho.set_projection(
+            mode, through if through is not None else self.ortho.project_through)
         self._view_state.update(
             projection=self.projection_combo.currentIndex(),
             through=self.through_combo.currentIndex())
 
-    def _projection_cost(self, through: str, level) -> int:
+    def _projection_levels(self, xy, side) -> dict:
+        """The finest level each 2D view may use, {view name: level}, for
+        the XY list's choice `xy` and (0.24.0) the XZ/YZ list's `side`: a
+        chosen level, with Auto the level shown now, with Like XY XY's."""
+        ortho = self.ortho
+        levels = {"XY": xy if xy is not None
+                  else ortho.current_level(ortho.views["XY"])}
+        for name in ov.SIDE_VIEWS:
+            levels[name] = (levels["XY"] if side == ov.LIKE_XY
+                            else ortho.current_level(ortho.views[name])
+                            if side is None else side)
+        return levels
+
+    def _projection_cost(self, through: str, levels: dict) -> int:
         """Bytes one projected view reads (the largest of the three) for the
-        whole field of view at the finest level the 2D views may use: the
-        chosen level, or with Auto the level shown now."""
+        whole field of view, each view at its level in `levels` (see
+        _projection_levels)."""
         costs = []
         for name in ov.VIEWS_2D:
             view = self.ortho.views[name]
-            k = level if level is not None else self.ortho.current_level(view)
+            k = levels[name]
             depth = view.order[-3]
             span = None
             if through == "box":
@@ -2238,21 +2185,23 @@ class CropWidget(QWidget):
                 self.ortho.n_shown()))
         return max(costs, default=0)
 
-    def _check_projection(self, mode: str, through: str, level):
-        """Ask before a projection that reads a lot.
+    def _check_projection(self, mode: str, through: str, xy, side):
+        """Ask before a projection that reads a lot, for the XY list's
+        choice `xy` and (0.24.0) the XZ/YZ list's `side`.
 
-        Returns "continue", "cancel", or a coarser level to use instead.
+        Returns "continue", "cancel", or a coarser level to use instead
+        (in every view that would use a finer one, see _cap_levels).
         """
-        cost = self._projection_cost(through, level)
+        levels = self._projection_levels(xy, side)
+        cost = self._projection_cost(through, levels)
         if cost <= LARGE_PROJECTION_READ:
             return "continue"
         # The finest coarser level that stays under the limit, if any.
-        start = (level if level is not None else min(
-            self.ortho.current_level(self.ortho.views[n])
-            for n in ov.VIEWS_2D)) + 1
         suggestion = next(
-            ((k, c) for k in range(start, self.ortho.region.n_levels)
-             if (c := self._projection_cost(through, k))
+            ((k, c) for k in range(min(levels.values()) + 1,
+                                   self.ortho.region.n_levels)
+             if (c := self._projection_cost(
+                 through, {n: max(level, k) for n, level in levels.items()}))
              <= LARGE_PROJECTION_READ), None)
         name = {"max": "maximum", "mean": "mean"}[mode]
         where = {"box": "the selected crop region", "slab": "the slab",
@@ -2294,6 +2243,8 @@ class CropWidget(QWidget):
         for widget, setter, value in (
                 (self.level_combo, "setCurrentIndex", state["level_2d"]),
                 (self.exact_check, "setChecked", state["exact"]),
+                (self.side_combo, "setCurrentIndex", state["side"]),
+                (self.side_exact_check, "setChecked", state["side_exact"]),
                 (self.show_3d_check, "setChecked", state["show_3d"]),
                 (self.level_3d_combo, "setCurrentIndex", state["level_3d"]),
                 (self.projection_combo, "setCurrentIndex", state["projection"]),
@@ -2302,6 +2253,8 @@ class CropWidget(QWidget):
             getattr(widget, setter)(value)
             widget.blockSignals(False)
         self.exact_check.setEnabled(self.level_combo.currentData() is not None)
+        self.side_exact_check.setEnabled(
+            _fixed_level(self.side_combo.currentData()))
         self.through_combo.setEnabled(
             self.projection_combo.currentData() != "none")
         self._show_projection_options()
@@ -2584,9 +2537,9 @@ class CropWidget(QWidget):
 
     def _box_ranges_dragged(self, i: int, ranges: dict,
                             shift: dict | None = None):
-        """(0.18.0) A dot of region i was dragged in the 3D view: its
-        ranges along those axes (as seen at the timepoint shown, for a
-        moving region). A face's drag leaves the polygons as they are (they
+        """(0.18.0) A dot of region i was dragged in the 3D view (0.24.0:
+        or an edge, corner or centre in a 2D view): its ranges along those
+        axes (as seen at the timepoint shown, for a moving region). A face's drag leaves the polygons as they are (they
         still shape the region); the centre's (shift, µm per axis) moves
         them with the region: for polygons per timepoint, those of the
         timepoint shown."""
@@ -2902,7 +2855,7 @@ class CropWidget(QWidget):
             self.ortho.set_hidden_boxes(hidden)
 
     def _show_selected(self):
-        """Fill the number fields, the polygon list and the plan text for
+        """Fill the number fields, the polygon list and the warnings for
         the selected box."""
         self._fill_polygon_list()
         i = self._selected()
@@ -2912,16 +2865,12 @@ class CropWidget(QWidget):
                 spin.setEnabled(has_box)
         if self.t_step_spin is not None:
             self.t_step_spin.setEnabled(has_box)
-        for check in self.channel_checks:
-            check.setEnabled(has_box)
         self.margin_spin.setEnabled(has_box and (
             bool(self.boxes[i].outlines)
             or bool(self.boxes[i].timed_outlines)))
         self.fix_button.setVisible(has_box and bool(self.boxes[i].track))
         if not has_box:
-            self.plan_label.setText(
-                ("No region selected." if self.boxes else "No region yet.")
-                if self.image else "")
+            self.warning_label.setVisible(False)
             return
         box = self.boxes[i]
         self.margin_spin.blockSignals(True)
@@ -2942,15 +2891,24 @@ class CropWidget(QWidget):
             self.t_step_spin.blockSignals(True)
             self.t_step_spin.setValue(box.t_step)
             self.t_step_spin.blockSignals(False)
-        for c, check in enumerate(self.channel_checks):
-            check.blockSignals(True)
-            check.setChecked(box.channels is None or c in box.channels)
-            check.blockSignals(False)
+        # (0.24.0) only the warnings of the summary, when there are any
+        warnings = [line for line in self.plan_summary().splitlines()
+                    if line.startswith("Problem:") or "⚠" in line]
+        self.warning_label.setText("\n".join(warnings))
+        self.warning_label.setVisible(bool(warnings))
+
+    def plan_summary(self) -> str:
+        """What the selected region's crop will be: its ranges, size and
+        levels, the TIFF, how it moves, its shape and any warnings ("" if
+        no region is selected). Shown below Ranges until 0.23; since 0.24.0
+        only its warnings are (the user's wish)."""
+        i = self._selected()
+        if self.image is None or not 0 <= i < len(self.boxes):
+            return ""
         try:
-            plan = self._plan(box)
-            self.plan_label.setText(self._plan_text(plan))
+            return self._plan_text(self._plan(self.boxes[i]))
         except ValueError as err:
-            self.plan_label.setText(f"Problem: {err}")
+            return f"Problem: {err}"
 
     def _plan(self, box: vc.CropBox) -> vc.CropPlan:
         """The crop plan as it will be written: with the pyramid levels for
@@ -2990,26 +2948,14 @@ class CropWidget(QWidget):
         size = vc.format_bytes(vc.nbytes(plan.shapes[0],
                                          self.image.levels[0].array.dtype))
         if self.image.in_memory:      # the crop of a file: one TIFF
-            compressed = (", zstd (smaller on disk)"
-                          if self.compress_check.isChecked() else "")
             text = (f"Crop: {', '.join(ranges)}\n"
                     f"{shape} voxels, {size}; a "
-                    f"{vc.output_suffix(self.image)} file{compressed}")
+                    f"{vc.output_suffix(self.image)} file")
         else:
             text = (f"Crop: {', '.join(ranges)}\n"
                     f"{shape} voxels, {size}; levels "
                     f"0–{plan.level_indices[-1]}")
-        asked = self._tiff_level()
-        if asked is not None:
-            tplan = vc.tiff_plan(self.image, plan.box, asked)
-            level = vc.tiff_level_for(tplan, asked)
-            dtype = self.image.levels[0].array.dtype
-            name = "full resolution" if level == 0 else f"level {level}"
-            text += (f"\nSave as TIFF: {name}, " + " × ".join(
-                str(n) for n in tplan.shapes[level]) + " voxels, "
-                + vc.format_bytes(vc.tiff_bytes(tplan, dtype, asked))
-                + ("" if level == asked else
-                   f" (the image has no level {asked})"))
+        # (0.24.0) the TIFF's size is in the TIFF window's list
         box = plan.box
         if plan.moving:
             positions = len({tuple(row) for row in plan.shifts[0].tolist()})
@@ -3112,23 +3058,13 @@ class CropWidget(QWidget):
                 value = int(round((value - first) / interval)) + 1
             self.range_spins[axis][which].setValue(value)
 
-    def _on_channels_changed(self, checked=None):
-        i = self._selected()
-        if i < 0:
-            return
-        kept = [c for c, check in enumerate(self.channel_checks)
-                if check.isChecked()]
-        self.boxes[i].channels = (None if len(kept) == len(self.channel_checks)
-                                  else kept)
-        self._show_selected()
-
     # --- saving and loading boxes -------------------------------------------
 
     def _save_boxes(self) -> bool:
         """Save the regions as CSV; True if they were saved."""
         if self.image is None or not self.boxes:
             return False
-        folder = self.out_edit.text().strip() or str(self.image.path.parent)
+        folder = self.output_folder or str(self.image.path.parent)
         stem = vc.image_stem(self.image)
         path, _ = QFileDialog.getSaveFileName(
             self, "Save crop regions", str(Path(folder) / f"{stem}_boxes.csv"),
@@ -3192,154 +3128,266 @@ class CropWidget(QWidget):
 
     # --- cropping ---------------------------------------------------------------
 
-    def _choose_output(self):
-        path = QFileDialog.getExistingDirectory(
-            self, "Folder for the cropped images", self.out_edit.text())
-        if path:
-            self.out_edit.setText(path)
+    def _open_crop_window(self, kind: str):
+        """(0.24.0, the user's wish, item 10) "Crop and save as OME-Zarr…"
+        or "Crop and save as TIFF…": the crop window (crop_window.py); its
+        Crop button checks and starts the crops (start_crop)."""
+        if self.image is None or self._crop_running():
+            return
+        levels = self.tiff_level_items() if kind == TIFF else ()
+        window = CropWindow(self, self.crop_request(kind), levels)
+        # deleted once closed: kept as the panel's child, it would keep the
+        # panel and its viewers in memory after the main window is closed
+        # (Qt holds it where Python's garbage collector cannot see it;
+        # found by the tests' leftover check)
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        window.exec()
 
-    def _crop(self, all_boxes: bool, tiff_only: bool = False):
-        """Crop the selected region (or all), or with tiff_only (0.15.0,
-        "Save as TIFF…") save the selected region straight to a TIFF at the
-        chosen resolution, without an OME-Zarr crop."""
-        # (0.23.6, the review of 0.23.5) say why nothing happens
-        title = "Save as TIFF" if tiff_only else "Crop"
+    def crop(self, kind: str = ZARR, all_regions: bool = False,
+             **changes) -> bool:
+        """(0.24.0) Crop as a crop window would with its starting choices,
+        without the window (the check scripts): the regions selected in
+        the list (all with all_regions); changes: CropRequest fields, e.g.
+        overwrite=True. True once the crops run."""
         if self.image is None:
-            QMessageBox.information(self, title, "Open an image first.")
-            return
-        if not self.boxes:
-            QMessageBox.information(
-                self, title, "Draw a crop region first: press New region.")
-            return
-        if self._selected() < 0 and not all_boxes:
-            QMessageBox.information(
-                self, title, "Select a region in the list first"
-                + ("." if tiff_only else ", or press Crop all."))
-            return
-        if all_boxes:
-            boxes = self.boxes
+            QMessageBox.information(self, "Crop", "Open an image first.")
+            return False
+        return self.start_crop(self.crop_request(kind, all_regions,
+                                                 **changes))
+
+    def crop_request(self, kind: str = ZARR, all_regions: bool = False,
+                     **changes) -> CropRequest:
+        """(0.24.0) What a crop window starts with: the regions selected in
+        the list (all of them if none is, or with all_regions); for a TIFF
+        the whole image when there is no region (the user's item 6); all
+        channels; the output folder last used in this window, else the one
+        in Settings (Crop windows tab); the TIFF resolution and compression
+        from Settings (a file's crops: compressed if the file is);
+        Overwrite off (the user's choice: always unticked at first).
+        changes: CropRequest fields to set instead."""
+        image, start = self.image, self._settings["crop_windows"]
+        rows = {self.box_list.row(item)
+                for item in self.box_list.selectedItems()}
+        if self._selected() >= 0:
+            rows.add(self._selected())
+        if all_regions or not rows:
+            rows = set(range(len(self.boxes)))
+        if image.in_memory:          # (0.12.0) as the file is
+            level = None
+            compress = image.source.get("compression_in_file",
+                                        "none") not in ("none", None)
         else:
-            boxes = [self.boxes[self._selected()]]
-        boxes = copy.deepcopy(boxes)   # later edits must not affect the run
-        if not self.out_edit.text().strip():
-            self._choose_output()
-            if not self.out_edit.text().strip():
-                return
-        out_dir = Path(self.out_edit.text().strip())
-        min_size = MIN_LEVEL_SIZE
-        in_memory = self.image.in_memory      # a file's crops are TIFFs
-        compression = "zstd" if self.compress_check.isChecked() else None
-        try:
-            vc.check_output_folder(self.image, out_dir)
-            vc.check_box_names(self.boxes)
-            plans = [self._plan(box) for box in boxes]
-            if in_memory:
-                vc.check_tiff_image(self.image)     # data type and axes
-        except ValueError as err:
-            QMessageBox.warning(self, "Cannot crop", str(err))
-            return
-        # A TIFF only with "Save as TIFF…" (0.15.0); then no OME-Zarr crop,
-        # and the region planned down to that level (vc.tiff_plan)
-        tiff_level = self._tiff_level() if tiff_only else None
-        if tiff_only:
+            level = (0 if start["tiff_level"] == "full" else
+                     ov.level_for_voxel(image, float(start["tiff_voxel"])))
+            compress = bool(self._settings.get("compress_tiffs", False))
+        request = CropRequest(
+            kind=kind, out_dir=self.output_folder or start["folder"],
+            regions=sorted(rows), whole=kind == TIFF and not self.boxes,
+            tiff_level=level, compress=compress)
+        return dataclasses.replace(request, **changes)
+
+    def _whole_box(self) -> vc.CropBox:
+        """(0.24.0, the user's item 6) The whole image, as far as it is
+        loaded, as a region for the TIFF window: "whole_image" (or
+        "whole_image_2" ... if a region's file name would be the same)."""
+        name, n = "whole_image", 1
+        while any(vc.same_file_name(name, box.name) for box in self.boxes):
+            n += 1
+            name = f"whole_image_{n}"
+        return vc.CropBox(name=name, ranges=dict(self.ortho.region.ranges))
+
+    def _voxels_text(self, shape) -> str:
+        """A crop's size in voxels, z × y × x (and its timepoints)."""
+        names = self.image.axis_names
+        text = " × ".join(str(shape[names.index(a)])
+                          for a in vc._spatial_axes(self.image)) + " voxels"
+        for axis in self.image.range_axes:
+            if self._is_time(axis):
+                n = shape[names.index(axis)]
+                text += f", {n} timepoint{'s' * (n != 1)}"
+        return text
+
+    def crop_items(self, request: CropRequest) -> list[CropItem]:
+        """(0.24.0) Each crop a request makes, planned: a copy of each
+        region (and of the whole image first) with the run's channels, its
+        plan, the bytes it writes and its voxels, or why it cannot be
+        cropped. An OME-Zarr crop counts all its levels; a TIFF one level
+        (a file's crop: full resolution)."""
+        image = self.image
+        dtype = image.levels[0].array.dtype
+        tiff = request.kind == TIFF and not image.in_memory
+        entries = []
+        if request.whole:
+            entries.append((WHOLE, "Whole image" if self.ortho.region.whole
+                            else "Whole image (the part loaded)",
+                            self._whole_box()))
+        for i in request.regions:
+            entries.append((i, self.boxes[i].name,
+                            copy.deepcopy(self.boxes[i])))
+        items = []
+        for index, name, box in entries:
+            box.channels = (None if request.channels is None
+                            else list(request.channels))
+            item = CropItem(index, name, box)
+            items.append(item)
             try:
-                plans = [vc.tiff_plan(self.image, box, tiff_level)
-                         for box in boxes]
+                if tiff:
+                    plan = vc.tiff_plan(image, box, request.tiff_level)
+                    shape = plan.shapes[vc.tiff_level_for(
+                        plan, request.tiff_level)]
+                    size = vc.nbytes(shape, dtype)
+                else:
+                    plan = self._plan(box)
+                    shape = plan.shapes[0]
+                    size = sum(vc.nbytes(s, dtype) for s in plan.shapes)
             except ValueError as err:
-                QMessageBox.warning(self, "Cannot save as TIFF", str(err))
-                return
+                item.problem = str(err).splitlines()[0]
+                continue
+            item.plan, item.size = plan, size
+            item.voxels = self._voxels_text(shape)
+        return items
+
+    def start_crop(self, request: CropRequest, parent=None) -> bool:
+        """(0.24.0) Check a crop run and start it (a crop window's Crop, and
+        scripts). The checks are those of 0.23: the folder, the names, the
+        outputs that exist already, large TIFFs, the disk space; a problem
+        or a question is shown over `parent` (the window). True once the
+        crops run (the Output part shows the progress)."""
+        parent = parent if parent is not None else self
+        image = self.image
+        title = ("Crop and save as TIFF" if request.kind == TIFF
+                 else "Crop and save as OME-Zarr")
+        if image is None:
+            QMessageBox.information(parent, title, "Open an image first.")
+            return False
+        if self._crop_running():
+            return False
+        in_memory = image.in_memory      # a file's crops are TIFFs
+        if request.kind == ZARR and in_memory:
+            QMessageBox.information(
+                parent, title, "A file's crops are TIFFs: use Crop and save "
+                "as TIFF….")
+            return False
+        if not request.regions and not request.whole:
+            # (0.23.6, the review of 0.23.5) say why nothing happens
+            QMessageBox.information(
+                parent, title,
+                "Tick a crop region first." if self.boxes else
+                "Draw a crop region first: press New region.")
+            return False
+        if not request.out_dir:
+            QMessageBox.information(parent, title,
+                                    "Choose an output folder first.")
+            return False
+        out_dir = Path(request.out_dir)
+        tiff_only = request.kind == TIFF and not in_memory
+        # a TIFF of an OME-Zarr: no OME-Zarr crop, and the region planned
+        # down to that level (vc.tiff_plan, in crop_items)
+        tiff_level = request.tiff_level if tiff_only else None
+        compression = "zstd" if request.compress else None
+        items = self.crop_items(request)    # copies: later edits don't count
+        problems = [f"{item.name}: {item.problem}" for item in items
+                    if item.plan is None]
+        if problems:
+            QMessageBox.warning(parent, "Cannot crop", "\n".join(problems))
+            return False
+        boxes = [item.box for item in items]
+        plans = [item.plan for item in items]
+        try:
+            vc.check_output_folder(image, out_dir)
+            vc.check_box_names(list(self.boxes) + [
+                item.box for item in items if item.index == WHOLE])
+            if in_memory or tiff_only:
+                vc.check_tiff_image(image)          # data type and axes
+        except ValueError as err:
+            QMessageBox.warning(parent, "Cannot crop", str(err))
+            return False
         tiff_paths = []        # per box: its TIFF (None without)
         for plan in plans:
-            out_path = vc.output_path_for(self.image, plan.box, out_dir)
-            tiff_paths.append(None if tiff_level is None else vc.tiff_path_for(
-                out_path, vc.tiff_level_for(plan, tiff_level)))
-        if tiff_level is not None:
-            try:
-                vc.check_tiff_image(self.image)     # data type and axes
-            except ValueError as err:
-                QMessageBox.warning(self, "Cannot save as TIFF", str(err))
-                return
+            out_path = vc.output_path_for(image, plan.box, out_dir)
+            tiff_paths.append(vc.tiff_path_for(
+                out_path, vc.tiff_level_for(plan, tiff_level))
+                if tiff_only else None)
         existing = [] if tiff_only else [
-            p for p in (vc.output_path_for(self.image, box, out_dir)
+            p for p in (vc.output_path_for(image, box, out_dir)
                         for box in boxes) if p.exists()]
         existing += [p for p in tiff_paths if p is not None and p.exists()]
-        if existing and not self.overwrite_check.isChecked():
+        if existing and not request.overwrite:
             QMessageBox.warning(
-                self, "Output exists",
+                parent, "Output exists",
                 "These outputs exist already:\n"
                 + "\n".join(p.name for p in existing)
                 + "\n\nTick 'Overwrite earlier crops' to replace them, "
                 "or rename the crop regions.")
-            return
+            return False
         try:   # every box, before the first one is written
             for box, tiff_path in zip(boxes, tiff_paths):
                 if not tiff_only:
                     vc.check_output(
-                        self.image, box,
-                        vc.output_path_for(self.image, box, out_dir),
-                        overwrite=self.overwrite_check.isChecked())
+                        image, box, vc.output_path_for(image, box, out_dir),
+                        overwrite=request.overwrite)
                 if tiff_path is not None:
-                    vc.check_tiff_output(
-                        tiff_path, self.overwrite_check.isChecked(), box.name,
-                        image=self.image)
+                    vc.check_tiff_output(tiff_path, request.overwrite,
+                                         box.name, image=image)
         except (ValueError, FileExistsError) as err:
-            QMessageBox.warning(self, "Cannot crop", str(err))
-            return
+            QMessageBox.warning(parent, "Cannot crop", str(err))
+            return False
 
         # All levels, uncompressed: an upper limit of what will be written
         # (the same total as the progress line), and the TIFFs.
-        dtype = self.image.levels[0].array.dtype
+        dtype = image.levels[0].array.dtype
         total = sum(vc.nbytes(shape, dtype)
                     for plan in plans for shape in plan.shapes)
         if tiff_only:       # one level, in a temporary folder, then the TIFF
             total = sum(vc.nbytes(plan.shapes[vc.tiff_level_for(
                 plan, tiff_level)], dtype) for plan in plans)
         if in_memory:       # the crops are the TIFFs
-            tiff_paths = [vc.output_path_for(self.image, plan.box, out_dir)
+            tiff_paths = [vc.output_path_for(image, plan.box, out_dir)
                           for plan in plans]
             tiff_sizes = [vc.nbytes(plan.shapes[0], dtype) for plan in plans]
-            kind = self.image.source.get("output", "imagej")
-        elif tiff_level is not None:
+            kind = image.source.get("output", "imagej")
+        elif tiff_only:
             tiff_sizes = [vc.tiff_bytes(plan, dtype, tiff_level)
                           for plan in plans]
             total += sum(tiff_sizes)
             kind = "imagej"
-        if in_memory or tiff_level is not None:
+        if in_memory or tiff_only:
             large = [path.name for path, size in zip(tiff_paths, tiff_sizes)
                      if size > vc.TIFF_LIMIT]
             smaller = ("" if in_memory else
                        " A coarser level is 4–8 times smaller.")
             if large and not _confirm(
-                    self, "Large TIFF",
+                    parent, "Large TIFF",
                     f"{', '.join(large)} will be larger than 4 GB "
                     f"(largest: {vc.format_bytes(max(tiff_sizes))} before "
                     f"compression). {vc.large_tiff_note(kind, compression)}"
                     f"{smaller}\n\nSave anyway?"):
-                return
+                return False
         free = _free_space(out_dir)
         if free is not None and total > free and not _confirm(
-                self, "Disk space",
+                parent, "Disk space",
                 f"These crops need up to {vc.format_bytes(total)} "
                 "(uncompressed; compressed crops are usually smaller), but "
                 f"the output drive has {vc.format_bytes(free)} free.\n\n"
                 "Crop anyway?"):
-            return
+            return False
         options = {
             "keep_position": KEEP_POSITION,
             "workers": WORKERS,
-            "overwrite": self.overwrite_check.isChecked(),
+            "overwrite": request.overwrite,
             "cancel_event": self._cancel,
             "tiff_level": tiff_level,
             "compression": compression,
             "tiff_only": tiff_only,
         }
         self._tiff_asked = tiff_level     # for the report when done
+        self.output_folder = str(out_dir)  # the next window starts with it
         self._cancel.clear()
         # The handlers are given when the worker is made: otherwise superqt
         # also re-raises any error (even a Cancel) in the main thread, which
         # napari shows as a second, red error message.
         self._worker = _run_crops(
-            self.image, boxes, out_dir, min_size, options,
+            image, boxes, out_dir, MIN_LEVEL_SIZE, options,
             self.progress_signal.emit, _start_thread=False,
             _connect={"returned": self._on_crop_done,
                       "errored": self._on_crop_error,
@@ -3347,12 +3395,14 @@ class CropWidget(QWidget):
         self._set_busy(True)
         self.progress_bar.setMaximum(1000)
         self.progress_bar.setValue(0)
+        n = len(boxes)
         self.status.setText(
-            (f"Saving {boxes[0].name} as TIFF, " if tiff_only else
-             f"Cropping {len(boxes)} region(s), ")
+            (f"Saving {n} TIFF{'s' * (n != 1)}, " if tiff_only else
+             f"Cropping {n} region{'s' * (n != 1)}, ")
             + f"{vc.format_bytes(total)} uncompressed …")
         self._crop_started = time.time()
         self._worker.start()
+        return True
 
     def _on_crop_finished(self):
         """The crop's thread has ended: not busy any more, and the worker is
@@ -3367,9 +3417,7 @@ class CropWidget(QWidget):
 
     def _set_busy(self, busy: bool):
         self._busy = busy
-        self.crop_selected_button.setEnabled(not busy)
-        self.crop_all_button.setEnabled(not busy)
-        self.tiff_button.setEnabled(not busy)
+        self._show_output_kind()          # (0.24.0) the two crop buttons
         self.cancel_button.setEnabled(busy)
         self.cancel_button.setText("Cancel")
         # (0.23.6) no other image and no new "What to load" while a crop
@@ -3414,9 +3462,14 @@ class CropWidget(QWidget):
         self.status.setText(f"{line}; {_duration(elapsed)} so far.")
 
     def _on_crop_done(self, results):
+        # (0.24.0, the user's wish) the result line names each file and
+        # its time only: no "checked OK", no "Checked: ..." line. Every
+        # crop is still checked; a failed check says CHECK FAILED here and
+        # opens a warning (below). The results stay in last_results.
+        self.last_results = list(results)
         lines, failed, failed_tiffs = [], [], []
         for result in results:
-            ok = "checked OK" if not result.problems else "CHECK FAILED"
+            bad = " CHECK FAILED" if result.problems else ""
             if result.tiff is not None and result.tiff == result.path:
                 # "Save as TIFF…" (0.15.0): the TIFF only
                 level = result.tiff_level
@@ -3425,14 +3478,14 @@ class CropWidget(QWidget):
                 note = ("" if level == asked else
                         f" (this region has no level {asked})")
                 lines.append(f"{result.path.name}: {name}{note}, "
-                             f"{result.seconds:.0f} s, {ok}")
+                             f"{result.seconds:.0f} s{bad}")
                 if result.note:                              # (0.18.0)
                     lines.append(f"  note: {result.note}")
                 if result.problems:
                     failed_tiffs.append(f"{result.path.name}: "
                                         + "; ".join(result.problems[:3]))
                 continue
-            lines.append(f"{result.path.name}: {result.seconds:.0f} s, {ok}")
+            lines.append(f"{result.path.name}: {result.seconds:.0f} s{bad}")
             if result.removed_tiffs:
                 lines.append("  deleted the old TIFF(s) of the crop it "
                              "replaced: " + ", ".join(
@@ -3441,11 +3494,10 @@ class CropWidget(QWidget):
                 asked = self._tiff_asked
                 note = ("" if result.tiff_level == asked else
                         f" (this crop has no level {asked})")
-                tiff_ok = ("checked OK" if not result.tiff_problems
-                           else "CHECK FAILED")
+                tiff_bad = " CHECK FAILED" if result.tiff_problems else ""
                 lines.append(f"  + {result.tiff.name}: level "
                              f"{result.tiff_level}{note}, "
-                             f"{result.tiff_seconds:.0f} s, {tiff_ok}")
+                             f"{result.tiff_seconds:.0f} s{tiff_bad}")
             if result.problems:
                 failed.append(f"{result.path.name}: "
                               + vc.verification_text(result.plan,
@@ -3453,12 +3505,6 @@ class CropWidget(QWidget):
             if result.tiff_problems:
                 failed_tiffs.append(f"{result.tiff.name}: "
                                     + "; ".join(result.tiff_problems[:3]))
-        if results[-1].checked:
-            lines.append("Checked: " + results[-1].checked + ".")
-        if any(result.tiff is not None and result.tiff != result.path
-               for result in results):
-            lines.append("Each TIFF was checked against its crop: its size, "
-                         "voxel size and the voxels of a few slices.")
         self.status.setText("Done.\n" + "\n".join(lines))
         if failed:
             QMessageBox.warning(
@@ -3474,8 +3520,6 @@ class CropWidget(QWidget):
                 "TIFFs were kept (the crops themselves are not affected). "
                 f"Please report it, with this message, at {ISSUES_URL}\n\n"
                 + "\n\n".join(failed_tiffs[:10]))
-        self._last_output = results[-1].path
-        self.open_last_button.setEnabled(True)
 
     def _on_crop_error(self, err: Exception):
         if isinstance(err, vc.CropCancelled):
@@ -3494,13 +3538,6 @@ class CropWidget(QWidget):
             self.status.setText("Crop failed.")
             QMessageBox.critical(self, "Crop failed",
                                  f"{type(err).__name__}: {err}")
-
-    def _open_last_crop(self):
-        """Open the last crop in a new, complete Volume Cropper window, so
-        that it can be checked or cropped further (into the same folder)."""
-        if self._last_output is not None:
-            open_window(self._last_output, out_dir=self.out_edit.text().strip(),
-                        ask=True)
 
 
 # ---------------------------------------------------------------------------
@@ -3564,66 +3601,33 @@ class Section(QWidget):
 
 class SettingsDialog(QDialog):
     """Settings… (0.16.0): the user's choices, remembered between sessions
-    (settings.py), and napari's memory cache (napari remembers it)."""
+    (settings.py), and napari's memory cache (napari remembers it).
+
+    (0.24.0, the user's wish) In tabs: Window (memory cache, linked views,
+    napari's panels, the Ranges part, the parts open; these apply to every
+    open window at OK), View and Autocropper (what new windows and images
+    start with), Crop windows (what the two crop windows of the Output
+    part start with).
+    """
+
+    TABS = ("Window", "View", "Autocropper", "Crop windows")
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Volume Cropper settings")
         values = settings.load()
-        # (0.18.0) two columns: the window and panel; the Autocropper's
-        # and the View part's options
-        outer = QVBoxLayout(self)
-        columns = QHBoxLayout()
-        outer.addLayout(columns)
-        layout = QVBoxLayout()
-        group = QGroupBox("New windows start with")
-        inner = QVBoxLayout(group)
         self.checks = {}
-        for key, text in (
-                ("compress_tiffs", "Compress TIFFs (zstd) ticked"),
-                ("link_views", "Link zoom/pan of the 2D views ticked"),
-                ("exact_level", "exact level (2D resolution) ticked"),
-                ("napari_layer_panels", "napari's layer panels (left) shown")):
-            check = QCheckBox(text)
-            check.setChecked(bool(values[key]))
-            inner.addWidget(check)
-            self.checks[key] = check
-        layout.addWidget(group)
-        layout.addWidget(self._opening_group(values))         # (0.18.0)
-        group = QGroupBox("Panel")
-        inner = QVBoxLayout(group)
-        inner.addWidget(QLabel("Parts open (they also remember being opened "
-                               "or closed):"))
-        self.section_checks = {}
-        for key, text in settings.SECTION_NAMES.items():
-            check = QCheckBox(text)
-            check.setChecked(bool(values["sections"].get(key, True)))
-            inner.addWidget(check)
-            self.section_checks[key] = check
-        self.checks["show_tool_layers"] = QCheckBox(
-            "List Volume Cropper's own layers in napari's layer list")
-        self.checks["show_tool_layers"].setToolTip(
-            "Off: napari's layer list shows only the image channels and the "
-            "layers you draw on; the region lines, crosshair, preview and "
-            "shading are switched in the panel's View part.")
-        self.checks["show_tool_layers"].setChecked(
-            bool(values["show_tool_layers"]))
-        inner.addWidget(self.checks["show_tool_layers"])
-        layout.addWidget(group)
-        columns.addLayout(layout)
-        columns.addLayout(self._defaults_column(values))
-        layout = outer
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Memory cache (napari's own setting)"))
-        self.cache_spin = QDoubleSpinBox()
-        self.cache_spin.setDecimals(1)
-        self.cache_spin.setSingleStep(0.5)
-        self.cache_spin.setSuffix(" GB")
-        self.cache_spin.setRange(0.0, _max_cache_gb())
-        cache = _dask_settings()
-        self.cache_spin.setValue(cache.cache if cache.enabled else 0.0)
-        row.addWidget(self.cache_spin)
-        layout.addLayout(row)
+        layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+        self.tabs.addTab(self._window_tab(values), "Window")
+        self.tabs.addTab(self._view_tab(values), "View")
+        tab = QWidget()
+        column = QVBoxLayout(tab)
+        column.addWidget(self._autocropper_group(values))
+        column.addStretch()
+        self.tabs.addTab(tab, "Autocropper")
+        self.tabs.addTab(self._crop_windows_tab(values), "Crop windows")
         where = _label(f"Kept in {settings.path()} (yours only).")
         where.setStyleSheet("color: gray;")
         layout.addWidget(where)
@@ -3632,29 +3636,110 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        # the memory cache's "used" figure kept fresh while the dialog is open
+        self._cache_timer = QTimer(self)
+        self._cache_timer.setInterval(2000)
+        self._cache_timer.timeout.connect(self._show_cache)
+        self._cache_timer.start()
+        self.finished.connect(lambda _result: self._cache_timer.stop())
 
-    def _defaults_column(self, values: dict) -> QVBoxLayout:
-        """(0.18.0, the user's wish) The Autocropper's and the View part's
-        options new windows start with."""
+    def _check(self, values: dict, key: str, text: str,
+               tip: str = "") -> QCheckBox:
+        """A tick for a setting (self.checks[key])."""
+        check = QCheckBox(text)
+        check.setChecked(bool(values[key]))
+        if tip:
+            check.setToolTip(tip)
+        self.checks[key] = check
+        return check
+
+    def _window_tab(self, values: dict) -> QWidget:
+        """(0.24.0) The memory cache, linked views, napari's panels, the
+        Ranges part and the parts open: for every open window, at OK."""
+        tab = QWidget()
+        column = QVBoxLayout(tab)
+        group = QGroupBox("Memory cache (napari's own setting)")
+        row = QHBoxLayout(group)
+        self.cache_spin = QDoubleSpinBox()
+        self.cache_spin.setDecimals(1)
+        self.cache_spin.setSingleStep(0.5)
+        self.cache_spin.setSuffix(" GB")
+        self.cache_spin.setRange(0.0, _max_cache_gb())
+        dask = _dask_settings()
+        self.cache_spin.setValue(dask.cache if dask.enabled else 0.0)
+        self.cache_spin.setToolTip(
+            "Image data already read are kept in memory up to this size, so "
+            "that going back reads nothing. 0 = off; shared by all napari "
+            "windows.")
+        row.addWidget(self.cache_spin)
+        self.cache_info = QLabel()
+        row.addWidget(self.cache_info, 1)
+        clear = _button("Clear cache", self._clear_cache)
+        clear.setToolTip("Forget the data kept for re-use now; anything "
+                         "needed again is read again.")
+        row.addWidget(clear)
+        self._show_cache()
+        column.addWidget(group)
+        group = QGroupBox("All open windows")
+        inner = QVBoxLayout(group)
+        inner.addWidget(self._check(
+            values, "link_views", "Link zoom/pan of the 2D views",
+            "Zooming or panning one 2D view does the same in the others."))
+        inner.addWidget(self._check(
+            values, "napari_layer_panels", "napari's layer panels (left)",
+            "napari's own layer list and layer controls, left of the views."))
+        inner.addWidget(self._check(
+            values, "show_tool_layers",
+            "List Volume Cropper's own layers in napari's layer list",
+            "Off: the list shows only the image channels and the layers you "
+            "draw on."))
+        inner.addWidget(self._check(
+            values, "show_ranges", "Show the Ranges part (Crop regions)",
+            "Fields to type a region's start and stop on each axis."))
+        column.addWidget(group)
+        group = QGroupBox("Parts open (they also remember being opened or "
+                          "closed)")
+        inner = QVBoxLayout(group)
+        self.section_checks = {}
+        for key, text in settings.SECTION_NAMES.items():
+            check = QCheckBox(text)
+            check.setChecked(bool(values["sections"].get(key, True)))
+            inner.addWidget(check)
+            self.section_checks[key] = check
+        column.addWidget(group)
+        column.addStretch()
+        return tab
+
+    def _show_cache(self):
+        self.cache_info.setText(
+            f"{vc.format_bytes(_dask_cache().total_bytes)} used")
+
+    def _clear_cache(self):
+        _dask_cache().clear()
+        self._show_cache()
+
+    def _view_tab(self, values: dict) -> QWidget:
+        """What opening an image and the View part start with."""
+        tab = QWidget()
+        column = QVBoxLayout(tab)
+        column.addWidget(self._opening_group(values))
+        column.addWidget(self._check(
+            values, "exact_level", "exact level ticked at first (XY and "
+            "XZ/YZ resolution)", "Always exactly the chosen level, also when "
+            "zoomed out."))
+        column.addWidget(self._view_group(values))
+        column.addStretch()
+        return tab
+
+    def _autocropper_group(self, values: dict) -> QGroupBox:
+        """(0.18.0, the user's wish) The Autocropper's options new windows
+        start with."""
         from volume_cropper import autocrop as ac
-        column = QVBoxLayout()
         auto = values["autocropper"]
         group = QGroupBox("Autocropper starts with")
         form = QFormLayout(group)
         self.auto_widgets = {}
-
-        def combo(items, current):
-            box = QComboBox()
-            for text, data in items:
-                box.addItem(text, data)
-            box.setCurrentIndex(max(box.findData(current), 0))
-            return box
-
-        def check(text, on):
-            box = QCheckBox(text)
-            box.setChecked(bool(on))
-            return box
-
+        combo, check = self._combo, self._tick
         widgets = self.auto_widgets
         widgets["method"] = combo([(ac.METHOD_NAMES[m], m)
                                    for m in ac.METHODS], auto["method"])
@@ -3682,7 +3767,27 @@ class SettingsDialog(QDialog):
         widgets["split"] = check("Split an object between its seeds",
                                  auto["split"])
         form.addRow(widgets["split"])
-        column.addWidget(group)
+        return group
+
+    @staticmethod
+    def _combo(items, current) -> QComboBox:
+        """A list with (text, data) items, `current` chosen."""
+        box = QComboBox()
+        for text, data in items:
+            box.addItem(text, data)
+        box.setCurrentIndex(max(box.findData(current), 0))
+        return box
+
+    @staticmethod
+    def _tick(text: str, on) -> QCheckBox:
+        box = QCheckBox(text)
+        box.setChecked(bool(on))
+        return box
+
+    def _view_group(self, values: dict) -> QGroupBox:
+        """(0.18.0, the user's wish) The View part's options new windows
+        start with."""
+        combo, check = self._combo, self._tick
         view = values["view"]
         group = QGroupBox("View starts with")
         form = QFormLayout(group)
@@ -3730,9 +3835,7 @@ class SettingsDialog(QDialog):
         row.addWidget(widgets["levels_log"])
         row.addWidget(widgets["levels_zoom"])
         form.addRow("Levels histogram", row)
-        column.addWidget(group)
-        column.addStretch()
-        return column
+        return group
 
     def _opening_group(self, values: dict) -> QGroupBox:
         """(0.18.0, the user's wish) What opening an image starts with: the
@@ -3763,17 +3866,24 @@ class SettingsDialog(QDialog):
             return row
 
         least = "the finest level with voxels of at least"
-        form.addRow("2D resolution", size_row(
+        form.addRow("XY resolution", size_row(
             "level_2d", [("Auto (from zoom)", "auto"), (least, "size")],
             opening["level_2d"], opening["voxel_2d"]))
+        # (0.24.0, the user's wish) the side views' own start
+        widgets["side_2d"] = self._combo(
+            [("Like XY", "like_xy"), ("Auto (from zoom)", "auto")],
+            opening["side_2d"])
+        widgets["side_2d"].setToolTip(
+            "Like XY: the XZ and YZ views show the level XY shows. Auto: "
+            "each from its zoom (often finer, as z voxels are larger).")
+        form.addRow("XZ/YZ resolution", widgets["side_2d"])
         form.addRow("3D view", size_row(
             "view_3d", [("Off", "off"), ("Auto", "auto"), (least, "size")],
             opening["view_3d"], opening["voxel_3d"]))
         widgets["level_2d"].setToolTip(
             "Auto: napari reads the level that suits the zoom. By voxel size: "
-            "the finest level whose voxels are at least this large (along "
-            "x, as 'What to load' lists them; the coarsest if none is), so "
-            "images from other set-ups open with the same detail.")
+            "the finest level with voxels at least this large, so images "
+            "from other set-ups open with the same detail.")
         widgets["channels"] = QComboBox()
         widgets["channels"].addItem("all", "all")
         widgets["channels"].addItem("only the first", "first")
@@ -3783,13 +3893,67 @@ class SettingsDialog(QDialog):
         widgets["ask"] = QCheckBox("Ask 'What to load'")
         widgets["ask"].setChecked(bool(opening["ask"]))
         widgets["ask"].setToolTip(
-            "Off: an image opens at once with these choices (the whole "
-            "image). A 3D volume larger than "
-            f"{vc.format_bytes(LARGE_3D_VOLUME)} still asks first. The "
-            "button 'What to load...' always asks. napari layers always "
-            "ask (their axes).")
+            "Off: an image opens at once with these choices. A 3D volume "
+            f"larger than {vc.format_bytes(LARGE_3D_VOLUME)} and napari "
+            "layers still ask.")
         form.addRow(widgets["ask"])
         return group
+
+    def _crop_windows_tab(self, values: dict) -> QWidget:
+        """(0.24.0, the user's wish) What the crop windows (Crop and save
+        as OME-Zarr / as TIFF) start with: the output folder, the TIFF
+        resolution and compression."""
+        crop = values["crop_windows"]
+        tab = QWidget()
+        column = QVBoxLayout(tab)
+        group = QGroupBox("The crop windows start with")
+        form = QFormLayout(group)
+        self.crop_widgets = widgets = {}
+        widgets["folder"] = QLineEdit(crop["folder"])
+        widgets["folder"].setPlaceholderText("empty: asked when cropping")
+        widgets["folder"].setToolTip(
+            "Where crops are saved at first; each window remembers the last "
+            "folder used in it.")
+        row = QHBoxLayout()
+        row.addWidget(widgets["folder"], 1)
+        row.addWidget(_button("Browse…", self._browse_crop_folder))
+        form.addRow("Output folder", row)
+        widgets["tiff_level"] = self._combo(
+            [("full resolution", "full"),
+             ("the finest level with voxels of at least", "size")],
+            crop["tiff_level"])
+        widgets["tiff_level"].setToolTip(
+            "For TIFFs from an OME-Zarr: full resolution, or a coarser level "
+            "by voxel size, so that images from other set-ups match.")
+        spin = QDoubleSpinBox()
+        spin.setRange(0.001, 100000.0)
+        spin.setDecimals(3)
+        spin.setSuffix(" µm")
+        spin.setValue(float(crop["tiff_voxel"]))
+        widgets["tiff_voxel"] = spin
+        box = widgets["tiff_level"]
+        spin.setEnabled(box.currentData() == "size")
+        box.currentIndexChanged.connect(
+            lambda _: spin.setEnabled(box.currentData() == "size"))
+        row = QHBoxLayout()
+        row.addWidget(box, 1)
+        row.addWidget(spin)
+        form.addRow("TIFF resolution", row)
+        form.addRow(self._check(
+            values, "compress_tiffs", "Compress TIFFs (zstd)",
+            "Lossless: about half the size, but slower to open. Fiji opens "
+            "them through Bio-Formats."))
+        column.addWidget(group)
+        column.addStretch()
+        return tab
+
+    def _browse_crop_folder(self):
+        """Choose the crop windows' starting folder."""
+        edit = self.crop_widgets["folder"]
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Output folder for crops", edit.text().strip())
+        if chosen:
+            edit.setText(chosen)
 
     @staticmethod
     def _read(widget):
@@ -3797,6 +3961,8 @@ class SettingsDialog(QDialog):
             return widget.isChecked()
         if isinstance(widget, QComboBox):
             return widget.currentData()
+        if isinstance(widget, QLineEdit):
+            return widget.text().strip()
         return float(widget.value())
 
     def values(self) -> dict:
@@ -3811,6 +3977,8 @@ class SettingsDialog(QDialog):
                           in self.view_widgets.items()}
         values["opening"] = {key: self._read(widget) for key, widget
                              in self.opening_widgets.items()}
+        values["crop_windows"] = {key: self._read(widget) for key, widget
+                                  in self.crop_widgets.items()}
         return values
 
 
@@ -3946,6 +4114,30 @@ def _free_space(folder) -> int | None:
             except OSError:
                 return None
     return None
+
+
+def voxel_size_text(image, k: int) -> str:
+    """A pyramid level's voxel size on the spatial axes, z × y × x, with
+    the unit, e.g. "2 × 0.254 × 0.254 µm" (the TIFF list, and since 0.24.0
+    the View part's resolution lists)."""
+    spatial = [image.axis_names.index(a) for a in vc._spatial_axes(image)]
+    unit = display_unit(image.unit(image.axis_names[spatial[-1]]))
+    sizes = " × ".join(f"{image.levels[k].scale[i]:.3g}" for i in spatial)
+    return f"{sizes} {unit}".rstrip()
+
+
+def _fixed_level(choice) -> bool:
+    """(0.24.0) Whether a resolution choice is a level number (not Like XY
+    or Auto)."""
+    return choice is not None and choice != ov.LIKE_XY
+
+
+def _side_index(choice) -> int:
+    """(0.24.0) The XZ/YZ resolution list's row for a choice: Like XY,
+    Auto, then the levels."""
+    if choice == ov.LIKE_XY:
+        return 0
+    return 1 if choice is None else choice + 2
 
 
 def _ask_projection(parent, text: str, suggestion):
@@ -4132,6 +4324,13 @@ def _dask_cache():
     return resize_dask_cache().cache     # no arguments: only returns it
 
 
+def _set_cache_size(gigabytes: float):
+    """Set napari's cache size (napari resizes the cache and saves it)."""
+    dask = _dask_settings()
+    dask.cache = gigabytes
+    dask.enabled = gigabytes > 0
+
+
 def _max_cache_gb() -> float:
     """The largest cache napari accepts: half the computer's memory."""
     try:       # rounded down: napari refuses anything above the half
@@ -4301,21 +4500,21 @@ def open_window(path=None, out_dir: str | None = None, show: bool = True,
     right of the four views.
 
     path:     image to open straight away (optional).
-    out_dir:  pre-filled output folder (optional).
+    out_dir:  the crop windows' output folder at first (optional).
     channels: the channels to show at first (None = all).
     ask:      show the "What to load" dialog before opening the image.
     viewer:   a napari viewer to use instead of a new one (the tests pass
               one made by napari's make_napari_viewer, which closes it and
               checks for leftovers; `show` then does not apply).
-    Returns (viewer, panel). Both the first window and "Open last crop in a
-    new window" are made here, so every window has all the tools.
+    Returns (viewer, panel). Every window is made here, so every window
+    has all the tools.
     """
     if viewer is None:
         viewer = napari.Viewer(title=f"Volume Cropper {vc.__version__}",
                                show=show)
     widget = attach_panel(viewer)
-    if out_dir:
-        widget.out_edit.setText(str(out_dir))
+    if out_dir:          # (0.24.0) the crop windows' folder
+        widget.output_folder = str(out_dir)
     if path:
         widget.open_image(path, channels, ask=ask)
     return viewer, widget

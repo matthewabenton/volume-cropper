@@ -56,7 +56,7 @@ def check(name, ok, detail=""):
 def wait_for_crop(w, seconds=60):
     end = time.time() + seconds
     pump(0.5)
-    while time.time() < end and not w.crop_selected_button.isEnabled():
+    while time.time() < end and w._busy:
         pump(0.2)
     pump(0.5)
 
@@ -136,27 +136,29 @@ check("opened in memory: slices 6-25 of 30, at their place",
       and np.isclose(image.levels[0].translation[2], 7.5)
       and "slices 6–25 of 30" in w.image_info.text(),
       w.image_info.text().replace("\n", " | ")[:160])
-check("four views (a 3D image), TIFF level hidden, crops are .tif",
+check("four views (a 3D image), no OME-Zarr crops, crops are .tif",
       not w.ortho.flat and all(v.frame.isVisible()
                                for v in w.ortho.views.values())
-      and not w.tiff_check.isVisible()
-      and ".tif" in w.out_edit.placeholderText())
+      and not w.zarr_button.isEnabled() and w.tiff_button.isEnabled()
+      and vc.output_suffix(w.image) == ".tif")
 box = vc.CropBox("cell", {"t": (0.0, 60.0), "z": (12.0, 30.0),
                           "y": (20.0, 50.0), "x": (30.0, 70.0)},
                  channels=[1])
 w.boxes = [box]
 w._refresh(select=0)
-w.out_edit.setText(str(OUT / "crops"))
-w.compress_check.setChecked(True)
+w.output_folder = str(OUT / "crops")
 pump(1)
-check("plan text: one .tif file, zstd",
-      "a .tif file, zstd" in w.plan_label.text(),
-      w.plan_label.text().replace("\n", " | "))
+# (0.24.0) the TIFF window's starting choice: one region, no level list
+request = w.crop_request("tiff")
+check("the TIFF window: the region, as the file's TIFF (no levels)",
+      request.regions == [0] and request.tiff_level is None
+      and not w.tiff_level_items(), str(request))
 viewer.screenshot(str(OUT / "files_window.png"), canvas_only=False)
-w._crop(False)
+# (0.24.0) channel 1 and zstd as ticked in the TIFF window
+w.crop("tiff", compress=True, channels=[1])
 wait_for_crop(w)
 out = OUT / "crops" / "embryo_cell.tif"
-ok = out.exists() and "checked OK" in w.status.text()
+ok = out.exists() and (bool(w.last_results) and not any(r.problems for r in w.last_results))
 if out.exists():
     with tifffile.TiffFile(out) as tif:
         ok = ok and tif.pages.first.compression.name == "ZSTD"
@@ -187,7 +189,7 @@ check("2D movie: only the XY view, no Focus buttons, no 3D",
       and not w.projection_combo.isEnabled())
 check("2D movie: no z row in the region fields; crops are .ome.tif",
       "z" not in w.range_spins and "t" in w.range_spins
-      and ".ome.tif" in w.out_edit.placeholderText())
+      and vc.output_suffix(w.image) == ".ome.tif")
 # (the window gives every region all axes, the single z plane too)
 w.boxes = [vc.CropBox("cell", {"t": (0.0, 1.05), "z": w.image.extent("z"),
                                "y": (900.0, 2500.0), "x": (900.0, 3000.0)},
@@ -195,10 +197,10 @@ w.boxes = [vc.CropBox("cell", {"t": (0.0, 1.05), "z": w.image.extent("z"),
 w._refresh(select=0)
 pump(1)
 viewer.screenshot(str(OUT / "flat_window.png"), canvas_only=False)
-w._crop(False)
+w.crop("tiff")
 wait_for_crop(w)
 out2 = OUT / "crops" / "two_crawling_cell.ome.tif"
-ok = out2.exists() and "checked OK" in w.status.text()
+ok = out2.exists() and (bool(w.last_results) and not any(r.problems for r in w.last_results))
 if out2.exists():
     with tifffile.TiffFile(out2) as tif:
         ok = ok and tif.is_ome and tif.series[0].shape[0] == 6
@@ -214,9 +216,9 @@ check("a 3D image again: all four views, Focus buttons back",
       and w.show_3d_check.isEnabled())
 
 # --- Open last crop: the TIFF in a new window ----------------------------------------------
-w._last_output = out
 before = set(QApplication.topLevelWidgets())
-w._open_last_crop()
+# (0.24.0: no "Open last crop" button; this is what it did)
+crop_gui.open_window(out, out_dir=w.output_folder, ask=True)
 pump(4)
 windows = [x for x in QApplication.topLevelWidgets() if x not in before
            and x.isVisible()]

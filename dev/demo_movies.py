@@ -20,14 +20,15 @@ main:      the embryo demo (embryo_tissue_demo.zarr): Open… and What to
            load, slices, zooming in (finer levels read only for what is on
            screen), a fixed coarse level for fast zooming, Max projection
            through the whole depth and through a slab that follows the
-           slider, a crop box drawn in XY and XZ and saved as a TIFF, an
-           embryo outlined with polygons, shading, crop preview, 3D clipped
-           to the region, Crop selected and its check.
+           slider, a crop region drawn in XY, its depth set by dragging its
+           edges in XZ (0.24.0), saved as a TIFF through the TIFF crop
+           window, an embryo outlined with polygons, shading, crop preview,
+           3D clipped to the region, an OME-Zarr crop through its window.
 timelapse: the multicolour embryo time-lapse (make_demo_embryo_timelapse;
            LAPSE_DIR holds it, made if missing): time (drift, somites, the
            marker waves), the Autocropper with Moving region + Outline,
            seeds on the embryo and on the gastruloid, Fit to seeds, the
-           region and seed following the embryo, 3D, Crop selected.
+           region and seed following the embryo, 3D, an OME-Zarr crop.
 Answers every dialog itself and closes its window; a settings file of its
 own (the user's settings are not used or changed); the mouse and the
 screen are not touched.
@@ -41,6 +42,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 faulthandler.enable()
 WHICH, OUT = sys.argv[1], Path(sys.argv[2])
@@ -62,6 +64,7 @@ from qtpy.QtWidgets import (QApplication, QPushButton,  # noqa: E402
 from volume_cropper import crop_gui  # noqa: E402
 from volume_cropper import load_dialog  # noqa: E402
 from volume_cropper import ortho_views as ov  # noqa: E402
+from volume_cropper.crop_window import TIFF, ZARR, CropWindow  # noqa: E402
 
 FFMPEG = os.environ.get("FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
 DEMO = Path(os.environ.get("VC_DEMO", str(Path(__file__).resolve().parents[2] / "volume_cropper_demo_data")))
@@ -399,21 +402,81 @@ def wait_busy(film, limit=180):
     pump(0.5)
 
 
-def start_with_output(film, button_widget, caption):
-    """Crop selected / Save as TIFF… into a scratch folder (the field
-    shows "crops", no local path)."""
+def crop_in_window(film, kind, caption, level_index=None):
+    """(0.24.0) Crop and save as OME-Zarr… / as TIFF…: the button, its crop
+    window (filmed: shown modal without blocking, so that grab() paints it
+    over the window), Overwrite ticked (the film may be made again), for a
+    TIFF a level, then Crop into a scratch folder. The folder field shows
+    "crops" (no local path) until Crop is pressed."""
     folder = OUT / "crops"
-    show(button_widget)
-    w.out_edit.setText("crops")
-    w.overwrite_check.setChecked(True)
+    folder.mkdir(parents=True, exist_ok=True)
+    button_widget = w.zarr_button if kind == ZARR else w.tiff_button
     film.say(caption)
+    windows = []
+
+    def open_window():
+        levels = w.tiff_level_items() if kind == TIFF else ()
+        window = CropWindow(w, w.crop_request(kind), levels)
+        window.setWindowModality(Qt.WindowModality.ApplicationModal)
+        window.folder_edit.setText("crops")
+        window.show()
+        windows.append(window)
+    film.press(button_widget, action=open_window, settle=0.6)
+    window = windows[0]
+    film.hold(1.5)
+    film.press(window.overwrite_check)
+    if level_index is not None and window.level_combo is not None:
+        film.press(window.level_combo, action=lambda: (
+            window.level_combo.setCurrentIndex(level_index)))
+        film.hold(1.0)
 
     def start():
-        w.out_edit.setText(str(folder))
-        button_widget.click()
-        w.out_edit.setText("crops")
-    film.press(button_widget, action=start, settle=0.1)
+        window.folder_edit.setText(str(folder))
+        window._crop()                     # checks, starts, closes the window
+        window.deleteLater()
+    film.press(window.crop_button, action=start, settle=0.1)
     wait_busy(film)
+
+
+def drag_edge(film, view_name, start, end, seconds=1.2):
+    """(0.24.0) Drag a region's edge in a 2D view with Move view: the
+    pointer takes the edge at `start` (µm, (vertical, horizontal)) and
+    moves it to `end`. The view's own drag handler gets the events napari
+    would give it (press, moves, release), as in tests/test_box_handles."""
+    view = w.ortho.views[view_name]
+    model = view.model
+
+    def event(kind, point):
+        position = np.array(model.dims.point, dtype=float)
+        position[-2:] = point
+        return SimpleNamespace(type=kind, button=1, modifiers=(),
+                               position=position, pos=(100.0, 100.0))
+    film.move(film.on_canvas(view_name, *start))
+    film.hold(0.6)                   # (the pointer shows a resize arrow)
+    ev = event("mouse_press", start)
+    drag = w.ortho._edge_drag(view)(model, ev)
+    next(drag)
+    for k in range(4):
+        film.ring = (QPointF(film.pos), k / 8)
+        film.frame()
+    film.ring = None
+    steps = max(2, int(seconds * 10))
+    for k in range(1, steps + 1):
+        f = k / steps
+        point = tuple(a + (b - a) * f for a, b in zip(start, end))
+        ev.type = "mouse_move"
+        ev.position = np.array(ev.position, dtype=float)
+        ev.position[-2:] = point
+        next(drag)
+        pump(0.03)
+        film.move(film.on_canvas(view_name, *point), seconds / steps)
+    ev.type = "mouse_release"
+    try:
+        next(drag)
+    except StopIteration:
+        pass
+    pump(0.5)
+    film.hold(0.5)
 
 
 viewer, w = crop_gui.open_window(show=True)
@@ -422,7 +485,7 @@ win.resize(1700, 1050)
 win.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 win.show()
 pump(1.5)
-w.napari_panels_check.setChecked(False)
+w._show_napari_panels(False)
 film = Film(OUT / f"volume_cropper_{WHICH}.mp4")
 
 if WHICH == "main":
@@ -451,8 +514,8 @@ if WHICH == "main":
     film.move(film.on_canvas("XY", 420.0, 230.0))
     film.zoom("XY", 12.0, steps=10)
     film.hold(1.0)
-    film.say("Choose the 2D resolution by hand: a coarse level reads "
-             "little, so zooming is fast")
+    film.say("Choose the XY resolution by hand (XZ and YZ follow): a coarse "
+             "level reads little, so zooming is fast")
     film.choose(w.level_combo, 2, settle=1.5)
     film.move(film.on_canvas("XY", 420.0, 230.0))
     film.zoom("XY", 0.5, steps=4, settle=0.2)
@@ -463,8 +526,10 @@ if WHICH == "main":
     film.live(1.0)
 
     # projections
-    film.say("2D projection: Max (MIP) through the whole depth")
-    film.choose(w.projection_combo, "max", settle=2.0)
+    film.say("2D projection: Max (MIP), then what to project through: the "
+             "whole depth")
+    film.choose(w.projection_combo, "max", settle=0.5)
+    film.choose(w.through_combo, "full", settle=2.0)
     film.hold(2.0)
     film.say("…or through a slab around the slice, which follows the "
              "slider")
@@ -472,8 +537,8 @@ if WHICH == "main":
     film.slider("XY", z, [300.0, 360.0, 420.0, 480.0, 540.0], per=0.6)
     film.choose(w.projection_combo, "none", settle=1.5)
 
-    # a crop box, saved as a TIFF
-    film.say("Draw a crop box: a rectangle in XY (R) …")
+    # a crop region, saved as a TIFF
+    film.say("Draw a crop region: a rectangle in XY (R) …")
     w.ortho._set_cursor({z: 350.0})
     pump(0.5)
     film.drag_box(film.on_canvas("XY", 715.0, 190.0),
@@ -481,20 +546,24 @@ if WHICH == "main":
     w._box_added({"y": (715.0, 950.0), "x": (190.0, 415.0)}, ("y", "x"),
                  None)
     film.hold(1.0)
-    film.say("… and in XZ for its depth: a region (crop01) around the cyst")
-    film.drag_box(film.on_canvas("XZ", 250.0, 190.0),
-                  film.on_canvas("XZ", 455.0, 415.0))
-    w._box_added({"z": (250.0, 455.0), "x": (190.0, 415.0)}, ("z", "x"),
-                 None)
+    film.say("Move view (Z): the region's edges can be dragged in any view")
+    film.press(button("Move view"), settle=0.5)
+    box = len(w.boxes) - 1
+    drawn = w.ortho.box_ranges[box]
+    middle_x = sum(drawn["x"]) / 2
+    w.ortho._set_cursor({"y": sum(drawn["y"]) / 2})  # XZ through the cyst
+    pump(0.8)
+    film.say("… in XZ, drag its top and bottom edges for its depth: a "
+             "region (crop01) around the cyst")
+    drag_edge(film, "XZ", (drawn["z"][0], middle_x), (250.0, middle_x))
+    drawn = w.ortho.box_ranges[box]
+    drag_edge(film, "XZ", (drawn["z"][1], middle_x), (455.0, middle_x))
     film.hold(1.5)
-    film.say("Save as TIFF…, for Fiji: here at level 1 (half the voxels "
-             "along y and x)")
-    show(w.tiff_level_combo)
-    film.press(w.tiff_level_combo,
-               action=lambda: w.tiff_level_combo.setCurrentIndex(1))
-    start_with_output(film, w.tiff_button,
-                      "Save as TIFF…: written, then checked")
-    film.say("Done: a TIFF that Fiji opens calibrated")
+    crop_in_window(film, TIFF, "Crop and save as TIFF…, for Fiji: its "
+                   "window, here at level 1 (half the voxels along y and x)",
+                   level_index=1)
+    film.say("Done: a TIFF that Fiji opens calibrated (written, then "
+             "checked)")
     show(w.status)
     film.hold(2.0)
 
@@ -548,9 +617,8 @@ if WHICH == "main":
         camera.angles = (start[0], start[1] + 9 * step, start[2])
         pump(0.08)
         film.move(film.at(canvas3d, (0.35 + 0.015 * step, 0.5)), 0.12)
-    start_with_output(film, w.crop_selected_button,
-                      "Crop selected: written in the image's own format, "
-                      "then checked against it")
+    crop_in_window(film, ZARR, "Crop and save as OME-Zarr…: the selected "
+                   "region is ticked; written in the image's own format")
     film.say("Done: the crop was checked against the source")
     show(w.status)
     film.hold(3.0)
@@ -616,9 +684,8 @@ elif WHICH == "timelapse":
     film.press(w.show_3d_check, settle=3.0)
     film.press(w.clip_check, settle=1.5)
     film.slider("XY", "t", times[::-1], per=0.5)
-    start_with_output(film, w.crop_selected_button,
-                      "Crop selected: each timepoint is read where the "
-                      "region is then")
+    crop_in_window(film, ZARR, "Crop and save as OME-Zarr…: each timepoint "
+                   "is read where the region is then")
     film.say("Done: one time-lapse with the embryo in place, and a file "
              "with each timepoint's position")
     show(w.status)

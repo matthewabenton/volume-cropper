@@ -524,10 +524,11 @@ def test_views_and_panel_follow_a_moving_region(tool_window, qtbot):
             asked = vc.ranges_at(box, time)
             k = xy.shape_boxes.index(i)
             corners = np.asarray(xy.shapes.data[k])[:, -2:]   # (y, x)
-            assert abs(corners[:, 1].min() - asked["x"][0]) < 1e-6
             cropped = vc.snapped_ranges_at(panel.image, panel._plan(box),
                                            time)
             assert ortho.box_ranges[i] == cropped
+            # (0.24.0) the editable rectangle is the region as cropped then
+            assert abs(corners[:, 1].min() - cropped["x"][0]) < 1e-6
             frame = ortho.views["3D"].box_layers[i]
             assert abs(frame.translate[-1] - sum(cropped["x"]) / 2) < 1e-6
             planes = ortho.views["3D"].channel_layers[0] \
@@ -536,7 +537,7 @@ def test_views_and_panel_follow_a_moving_region(tool_window, qtbot):
                        for p in planes), [p.position for p in planes]
             assert abs(panel.range_spins["x"][0].value()
                        - asked["x"][0]) < 0.01
-            assert "Moves with the object" in panel.plan_label.text()
+            assert "Moves with the object" in panel.plan_summary()
             seen[time] = cropped["x"]
         assert seen[50.0][0] > seen[0.0][0] + 20.0     # ~30 µm in 50 min
 
@@ -755,7 +756,11 @@ def test_panel_outlines_per_timepoint(tool_window, qtbot):
             shown = ortho.boxes[i].outlines
             assert shown == vc.timed_outlines_at(box, time), time
             assert panel.polygon_list.count() == n, time
-        assert "Outlines per timepoint at 5 of 6" in panel.plan_label.text()
+        assert "Outlines per timepoint at 5 of 6" in panel.plan_summary()
+        # (0.24.0) the summary is not shown, its warning is
+        assert panel.warning_label.isVisibleTo(panel)
+        assert "slower on large data" in panel.warning_label.text()
+        assert "Outlines per timepoint" in panel.warning_label.text()
 
         # reshape the XY silhouette at 0 min; delete it at 10 min
         ortho._set_cursor({"t": 0.0})

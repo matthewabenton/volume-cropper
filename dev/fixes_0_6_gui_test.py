@@ -29,6 +29,7 @@ from qtpy.QtWidgets import QApplication  # noqa: E402
 from volume_cropper import crop_gui  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from test_volume_cropper import make_test_image  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -134,8 +135,8 @@ check("Excel-style boxes file loads", [b.name for b in w.boxes]
 
 # 5. An output folder inside the source image is refused before it exists.
 messages.clear()
-w.out_edit.setText(str(src / "crops"))
-w._crop(all_boxes=True)
+w.output_folder = str(src / "crops")
+w.crop("zarr", all_regions=True, overwrite=OVERWRITE)
 pump(0.5)
 check("output folder inside the source refused",
       messages and "inside the source image" in messages[-1][1]
@@ -145,7 +146,7 @@ check("output folder inside the source refused",
 
 def crop_and_wait():
     messages.clear()
-    w._crop(all_boxes=True)
+    w.crop("zarr", all_regions=True, overwrite=OVERWRITE)
     end = time.time() + 120
     pump(0.3)
     while w.cancel_button.isEnabled() and time.time() < end:
@@ -163,8 +164,8 @@ def gui_box(name, x_range):
 
 
 crops = OUT / "crops"
-w.out_edit.setText(str(crops))
-w.overwrite_check.setChecked(True)
+w.output_folder = str(crops)
+OVERWRITE = True
 w.boxes = [gui_box("tail 1", (5, 10))]
 w._refresh(select=0)
 crop_and_wait()
@@ -184,8 +185,12 @@ w.boxes = [gui_box("tail 1", (5, 10))]
 w._refresh(select=0)
 crop_and_wait()
 status = w.status.text()
-check("status says what was checked", "checked OK" in status
-      and "position, voxel size and format" in status, repr(status[-120:]))
+# (0.24.0, the user's wish) the status no longer says what was
+# checked; the results do
+check("the check passed and says what it compared",
+      not w.last_results[-1].problems
+      and "position, voxel size and format" in w.last_results[-1].checked,
+      repr(w.last_results[-1].checked))
 
 original_verify = vc.verify_crop
 vc.verify_crop = lambda *a, **k: ["level 0: a test problem"]
@@ -281,12 +286,12 @@ real_disk_usage = crop_gui.shutil.disk_usage
 crop_gui.shutil.disk_usage = lambda path: SimpleNamespace(free=1000)
 asked.clear()
 answers["confirm"] = False
-w._crop(all_boxes=True)
+w.crop("zarr", all_regions=True, overwrite=OVERWRITE)
 pump(0.5)
 crop_gui.shutil.disk_usage = real_disk_usage
 answers["confirm"] = True
 check("low disk space: asked, nothing started", asked
-      and asked[-1][0] == "Disk space" and w.crop_all_button.isEnabled(),
+      and asked[-1][0] == "Disk space" and not w._busy,
       str(asked[-1:]))
 messages.clear()
 w._on_crop_error(OSError(errno.ENOSPC, "No space left on device"))
@@ -306,14 +311,14 @@ vc._source_selection = slow
 w.workers_spin.setValue(1)
 w.boxes = [gui_box("big", (0, 32))]
 w._refresh(select=0)
-w._crop(all_boxes=True)
+w.crop("zarr", all_regions=True, overwrite=OVERWRITE)
 pump(0.6)
 w.cancel_button.click()
 pump(0.1)
 stopping = (w.cancel_button.text() == "Stopping…"
             and not w.cancel_button.isEnabled())
 end = time.time() + 60
-while not w.crop_all_button.isEnabled() and time.time() < end:
+while w._busy and time.time() < end:
     pump(0.2)
 vc._source_selection = original_selection
 check("Cancel: 'Stopping…', then what to do", stopping

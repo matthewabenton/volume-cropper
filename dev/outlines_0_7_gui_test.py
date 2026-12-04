@@ -34,6 +34,7 @@ from volume_cropper import crop_gui  # noqa: E402
 from volume_cropper import ortho_views as ov  # noqa: E402
 from volume_cropper import core as vc  # noqa: E402
 from test_volume_cropper import make_test_image  # noqa: E402
+OVERWRITE = False   # (0.24.0) the crops' Overwrite earlier crops
 
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -187,8 +188,8 @@ check("marks where the XZ polygon crosses the XY slice",
                                                          (18.0, 28.1)},
       str(sorted({tuple(c) for c in centres})))
 # The XZ polygon is much wider than the XY ones where they cross: warned.
-check("warning: the views disagree", "⚠ " in w.plan_label.text()
-      and "disagree by" in w.plan_label.text(), w.plan_label.text()[-80:])
+check("warning: the views disagree", "⚠ " in w.plan_summary()
+      and "disagree by" in w.plan_summary(), w.plan_summary()[-80:])
 
 # 3c. On a MIP, a polygon is a silhouette through the projected depth; it
 # is edited there, not on slices.
@@ -258,7 +259,7 @@ check("margin: the box grows by 1 um where the outlines limit it",
 check("margin: more voxels kept on the slice", kept_after > 1.1 * kept_before,
       f"{kept_before} -> {kept_after} kept points")
 check("margin: the plan text says so", "margin +4 voxels (1 " in
-      w.plan_label.text(), w.plan_label.text()[-90:])
+      w.plan_summary(), w.plan_summary()[-90:])
 viewer.window._qt_window.grab().save(str(OUT / "margin.png"))
 w.shade_check.setChecked(False)
 pump(0.3)
@@ -292,9 +293,9 @@ check("edit changes that polygon", sorted(keys) == [20.0, 40.0]
       and abs(keys[20.0][0][1] - P20[0][1]) < 1e-6)
 
 # 7. A crop of the box: the crop's record lists the polygons.
-w.out_edit.setText(str(OUT / "crops"))
-w.overwrite_check.setChecked(True)
-w._crop(all_boxes=False)
+w.output_folder = str(OUT / "crops")
+OVERWRITE = True
+w.crop("zarr", overwrite=OVERWRITE)
 end = time.time() + 120
 pump(0.5)
 while w.cancel_button.isEnabled() and time.time() < end:
