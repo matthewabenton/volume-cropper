@@ -586,7 +586,9 @@ def test_new_region_with_3d_view(tool_window, qtbot):
     """(The user's wish, 2026-11-12) With the 3D view on, New region starts
     as the middle half of the image (its dots inside the image); drawing
     into it first makes it the whole image again, as before; a region
-    shaped by its dots stays after Finish region, an untouched one goes."""
+    shaped by its dots stays after Finish region. (0.24.1, the user's
+    choice of 2026-12-09) An untouched one stays too, as it is, and the
+    status bar says so (until 0.24.0 it was removed without a word)."""
     from volume_cropper.load_dialog import LoadChoice
     with tempfile.TemporaryDirectory() as tmp:
         make_test_image(Path(tmp) / "src.zarr")
@@ -600,7 +602,12 @@ def test_new_region_with_3d_view(tool_window, qtbot):
             panel._new_region()
             assert panel.boxes[-1].ranges == full
             panel._finish_region()
-            assert panel.boxes == []          # untouched: removed
+            # untouched: kept as it is, and the status bar says so
+            assert [b.ranges for b in panel.boxes] == [full]
+            assert "kept as it is" in panel.status.text()
+            assert "crop01" in panel.status.text()
+            panel.boxes.clear()               # (the rest needs none)
+            panel._refresh(select=-1)
             ortho.set_3d(True)
             qtbot.wait(500)
             panel._new_region()

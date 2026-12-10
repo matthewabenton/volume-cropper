@@ -45,14 +45,22 @@ def edge(section):
     return approximate_polygon(contour, tolerance=0.7)
 
 
-def drawn_outlines(mask, voxel, views="xy xz yz"):
-    """Outlines on 3 XY, 2 XZ and 2 YZ slices across the object."""
+def drawn_outlines(mask, voxel, views="xy xz yz", fractions=None):
+    """Outlines on 3 XY, 2 XZ and 2 YZ slices across the object.
+
+    fractions: {view: (fraction, ...)} to use other slices for a view
+    (where across the object, 0 to 1). (0.24.1) The demo film uses YZ
+    0.35 and 0.5: on demo embryo 1, YZ 0.65 cuts the curved embryo into two
+    pieces, the outline takes one, and the window warned that the polygons
+    disagree."""
     idx = np.argwhere(mask)
     low, high = idx.min(0), idx.max(0)
     outlines = {}
     plans = {"xy": (0, ("y", "x"), (0.2, 0.5, 0.8)),
              "xz": (1, ("z", "x"), (0.35, 0.65)),
              "yz": (2, ("y", "z"), (0.35, 0.65))}
+    for view, chosen in (fractions or {}).items():
+        plans[view] = plans[view][:2] + (tuple(chosen),)
     for view in views.split():
         axis, plane, fractions = plans[view]
         keys = {}

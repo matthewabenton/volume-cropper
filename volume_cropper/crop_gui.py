@@ -1884,12 +1884,19 @@ class CropWidget(QWidget):
         size = vc.format_bytes(vc.nbytes(level0.array.shape,
                                          level0.array.dtype))
         if image.in_memory:          # a file read into memory (0.12.0)
+            # (0.24.1, the user's feedback) "1 smaller copy", not "copies";
+            # and the crops' file type named, not only its ending
+            copies = len(image.levels) - 1
+            copies = ("" if copies < 1 else
+                      f" (+ {copies} smaller "
+                      f"{'copy' if copies == 1 else 'copies'} for the views)")
+            suffix = vc.output_suffix(image)
+            kind = "OME-TIFF" if suffix == ".ome.tif" else "TIFF"
             text = (f"{image.kind_name}, in memory: {shape} ({axes}), "
-                    f"{size} (+ {len(image.levels) - 1} smaller copies for "
-                    "the views).\n"
+                    f"{size}{copies}.\n"
                     f"Size: {', '.join(sizes)}.\n"
                     f"Read: {self._file_summary()}.\n"
-                    f"Crops are saved as {vc.output_suffix(image)} files.")
+                    f"Crops are saved as {kind} files ({suffix}).")
         else:
             zipped = {"ozx": " (zipped, .ozx)", "zip": " (zipped)"}.get(
                 image.container, "")
@@ -1925,7 +1932,8 @@ class CropWidget(QWidget):
 
     def _file_summary(self) -> str:
         """What was read of a file (0.12.0), e.g. "image 2 of 3 (series2),
-        z slices 10–60 of 80, channel 1 of 2; voxel size entered"."""
+        z slices 10–60 of 80, channel 1 of 2; voxel size x, y as entered in
+        What to load"."""
         source = self.image.source
         parts = []
         if source.get("scenes_in_file", 1) > 1:
@@ -1948,7 +1956,18 @@ class CropWidget(QWidget):
         entered = [k for k, v in origins.items() if v == "entered"]
         assumed = [k for k in ("x", "y") if origins.get(k) == "assumed"]
         if entered:
-            parts.append("calibration entered: " + ", ".join(entered))
+            # (0.24.1) in words, e.g. "voxel size x, y and time interval as
+            # entered in What to load" (was "calibration entered: x, y,
+            # interval", which the user found unclear)
+            what = []
+            voxel = [k for k in "xyz" if k in entered]
+            if voxel:
+                what.append("voxel size " + ", ".join(voxel))
+            what += [{"unit": "unit", "interval": "time interval"}[k]
+                     for k in ("unit", "interval") if k in entered]
+            listed = (what[0] if len(what) == 1 else
+                      ", ".join(what[:-1]) + " and " + what[-1])
+            parts.append(f"{listed} as entered in What to load")
         if assumed:
             parts.append("no voxel size in the file: 1 assumed")
         return "; ".join(parts) or "the whole image"
@@ -2363,15 +2382,26 @@ class CropWidget(QWidget):
                             "object on a few slices; Finish region when done.")
 
     def _finish_region(self):
-        """Stop drawing: pan/zoom tool, nothing selected. A region made by
-        New region into which nothing was drawn is removed again."""
+        """Stop drawing: pan/zoom tool, nothing selected.
+
+        (0.24.1, the user's choice of 2026-12-09) A region made by New
+        region into which nothing was drawn stays, as it is (the loaded
+        region, or its middle half with the 3D view on), and the status bar
+        says so. Until 0.24.0 it was removed again without a word, which
+        looked like a bug; now its edges can be dragged (0.24.0), and
+        Delete or Undo removes it.
+        """
         self.ortho.set_tool("pan_zoom")
+        note = ""
         if self._fresh is not None:
             box, ranges = self._fresh
-            if box in self.boxes and not box.outlines and box.ranges == ranges:
-                self.boxes.remove(box)
+            if (any(b is box for b in self.boxes) and not box.outlines
+                    and box.ranges == ranges):
+                note = (f"Region {box.name!r} kept as it is (nothing was "
+                        "drawn into it): drag its edges to change it, or "
+                        "delete it.")
         self._fresh = None
-        self.status.setText("")
+        self.status.setText(note)
         self._refresh(select=-1)
 
     # --- undo / redo of the regions (0.18.0, the user's wish) ---------------
@@ -3618,6 +3648,21 @@ class SettingsDialog(QDialog):
         values = settings.load()
         self.checks = {}
         layout = QVBoxLayout(self)
+        # (0.24.1, the user's wish) what this dialog is, at the top: your
+        # own defaults, where they are kept, and that some are advanced
+        intro = _label(
+            "<b>Your own default settings</b>, kept between sessions: what "
+            "new windows and newly opened images start with (a window "
+            "keeps what you change in it), and, on the <i>Window</i> tab, "
+            "how all open windows behave. Some are advanced settings, such "
+            "as the memory cache: the built-in choices suit most work.")
+        intro.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(intro)
+        where = _label(f"Kept in {settings.path()} (yours only; never in "
+                       "the tool folder).")
+        where.setTextFormat(Qt.TextFormat.PlainText)   # (a path, as it is)
+        where.setStyleSheet("color: gray;")
+        layout.addWidget(where)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
         self.tabs.addTab(self._window_tab(values), "Window")
@@ -3628,9 +3673,6 @@ class SettingsDialog(QDialog):
         column.addStretch()
         self.tabs.addTab(tab, "Autocropper")
         self.tabs.addTab(self._crop_windows_tab(values), "Crop windows")
-        where = _label(f"Kept in {settings.path()} (yours only).")
-        where.setStyleSheet("color: gray;")
-        layout.addWidget(where)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                                    | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)

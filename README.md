@@ -22,7 +22,7 @@ It is made for researchers without programming experience: everything is
 done in the window. A Jupyter notebook and a command line are there for
 very large or repeated crops.
 
-**Status:** beta, version 0.24.0. What is new:
+**Status:** beta, version 0.24.1. What is new:
 [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf). What has and has not been tested
 yet: [NOT_YET_TESTED.pdf](docs/NOT_YET_TESTED.pdf).
 
@@ -93,7 +93,7 @@ once.
 
 If you have never used conda or a terminal before, follow the four steps
 below exactly. The user guide,
-[USER_GUIDE_0240.pdf](docs/USER_GUIDE_0240.pdf), has the same steps with
+[USER_GUIDE_0241.pdf](docs/USER_GUIDE_0241.pdf), has the same steps with
 more detail.
 
 ### Step 1: install conda (once)
@@ -275,7 +275,7 @@ crop image layers that napari opened with another plugin's reader.
 
 ## Documentation
 
-- [USER_GUIDE_0240.pdf](docs/USER_GUIDE_0240.pdf): the user guide, from
+- [USER_GUIDE_0241.pdf](docs/USER_GUIDE_0241.pdf): the user guide, from
   installing to every part of the window, time-lapses, the Autocropper,
   large crops and what to do when something goes wrong.
 - [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf): what is new in each version,
@@ -313,7 +313,7 @@ window helps most.
 If Volume Cropper helps your research, please cite it with the version you
 used (each crop records the version that made it, in its provenance):
 
-> Benton, M. (2026). Volume Cropper (version 0.24.0) [Computer software].
+> Benton, M. (2026). Volume Cropper (version 0.24.1) [Computer software].
 > EMBL. <https://github.com/matthewabenton/volume-cropper>
 
 ## Authors and acknowledgements

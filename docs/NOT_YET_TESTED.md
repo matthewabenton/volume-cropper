@@ -1,6 +1,6 @@
 ---
-title: "Volume Cropper 0.24.0"
-subtitle: "What has not been tested yet (4 December 2026)"
+title: "Volume Cropper 0.24.1"
+subtitle: "What has not been tested yet (9 December 2026)"
 lang: en
 ---
 
@@ -24,10 +24,10 @@ issue on the tool's GitHub page), also when it worked.
   since 0.23.3 it starts napari through `start_napari.py`, with the
   fix for desktops without a graphics card; run on Windows only (the
   file starts napari), not yet on Linux, BARD or a Mac.
-- **Python 3.12 and 3.13** (the environment installs 3.14): all 320
-  automatic tests of 0.24.0 passed under both (4 December 2026), with the
+- **Python 3.12 and 3.13** (the environment installs 3.14): all 324
+  automatic tests of 0.24.1 passed under both (9 December 2026), with the
   same package versions, on Windows only. The maintainer tried the window
-  briefly under both with 0.23.6, not yet with 0.24.0.
+  briefly under both with 0.23.6, not yet with 0.24.0 or 0.24.1.
 
 # File formats
 
@@ -127,6 +127,19 @@ the real window on synthetic images (4 December 2026). Not yet:
   (0.24.0; until 0.23.6 they used `napari-env` instead): tested with a
   stand-in conda on Windows, `volume_cropper.sh` there under Git for
   Windows' bash; not yet with a real conda on a Mac, Linux or BARD.
+- **The Autocropper's console error of 0.24.0** ("Length of values (2)
+  does not match length of index (4)"; fixed in 0.24.1): the fix was
+  tested by forcing the sequence the error showed, but what started that
+  sequence on the computer where it appeared was not found, and the error has
+  not been seen again since. If it comes back, please report it with the
+  whole message.
+- **Switching channels with *Focus* on XY (fixed in 0.24.1):** measured
+  on a local image (level 0, 100 %): switching a channel on reads only
+  what XY shows (about a quarter of the data before). Not yet tried on
+  the large image on a network drive where the slowness was seen. With
+  all four views shown, a large image at level 0 still reads whole side
+  planes per channel (*XZ and YZ resolution*: *Like XY*); a coarser
+  level there reads much less.
 
 # Other parts
 

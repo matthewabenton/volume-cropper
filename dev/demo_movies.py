@@ -569,8 +569,11 @@ if WHICH == "main":
 
     # an outlined embryo
     truth = np.load(DEMO / f"{name}_truth.npz")
+    # (0.24.1) YZ slices that cut the embryo in one piece each (at 0.65 it
+    # is cut in two: the window warned that the polygons disagree)
     outlines = score.drawn_outlines(truth["labels"] == 1,
-                                    truth["voxel_um"].astype(float))
+                                    truth["voxel_um"].astype(float),
+                                    fractions={"yz": (0.35, 0.5)})
     film.say("New region: then draw around the embryo with polygons (P)")
     film.press(button("New region"))
     order = [(stored, key) for name_ in ("XY", "XZ", "YZ")

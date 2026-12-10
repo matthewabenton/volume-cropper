@@ -98,6 +98,9 @@ VIEWS_2D = ("XY", "XZ", "YZ")
 # LIKE_XY (the level the XY view shows, also as it follows the zoom), None
 # (Auto: napari's rule for each view's own zoom) or a level number.
 SIDE_VIEWS = ("XZ", "YZ")
+# (0.24.1) The views whose channel layers follow the XY view's (and stop
+# reading while Focus hides them: OrthoViews._loads)
+FOLLOWERS = ("XZ", "YZ", "3D")
 LIKE_XY = "like_xy"
 COLUMNS = (("XY", "XZ"), ("YZ", "3D"))     # the grid, column by column
 # One colour per plane, used for the view titles and for the crosshair line
@@ -1485,6 +1488,10 @@ class OrthoViews:
         # handlers don't react to our own changes.
         self._syncing = {"dims": False, "camera": False, "shapes": False,
                          "mode": False}
+        # (0.24.1) views whose region shapes are being rebuilt, and those
+        # asked for again meanwhile (see _sync_shapes)
+        self._shapes_busy: set[str] = set()
+        self._shapes_again: set[str] = set()
         self._center: dict[str, float] = {}
         self._focus_buttons: dict = {}
         self._focused: str | None = None    # the view shown alone, if any
@@ -1741,7 +1748,9 @@ class OrthoViews:
         """Show one view alone (e.g. "XZ"), or all four again (None).
 
         The other views are only hidden: they keep their place, zoom and
-        layers, and the grid gets its earlier sizes back.
+        layers, and the grid gets its earlier sizes back. (0.24.1) While
+        hidden they read no data (_loads): their channel layers are
+        switched off in napari, and switched on again with Show all.
         """
         if name is not None and self._focused is None:
             self._saved_sizes = (self._grid.sizes(),
@@ -1758,6 +1767,24 @@ class OrthoViews:
             self._grid.setSizes(grid_sizes)
             for column, sizes in zip(self._columns, column_sizes):
                 column.setSizes(sizes)
+        # after the frames: a view shown again reads once it is on screen
+        self._show_channel_layers(FOLLOWERS)
+
+    def _loads(self, name: str) -> bool:
+        """(0.24.1) Whether a view's channel layers may show, and so read,
+        data: not while Focus shows another view alone. napari reads a
+        visible layer even in a hidden view: with XY focused on a large
+        image at level 0, switching a channel on made the hidden XZ and YZ
+        views read their whole planes (about 3 GB per channel on the
+        user's 4-channel image, more than napari's cache could keep: the
+        user's report of 2026-12-09). XY always loads: the channels'
+        settings follow its layers (_copy_display)."""
+        return name == "XY" or self._focused is None or self._focused == name
+
+    def _channel_shown(self, name: str, k: int) -> bool:
+        """(0.24.1) Whether view name shows channel k: switched on, and the
+        view not hidden by Focus (_loads)."""
+        return bool(self.display[k]["visible"]) and self._loads(name)
 
     def _set_flat(self, flat: bool):
         """A 2D image (one z plane) shows only the XY view, without its
@@ -2175,10 +2202,15 @@ class OrthoViews:
         return tuple(getattr(layers[0], "vc_levels", ())) if layers else ()
 
     def _show_channel_layers(self, names):
-        """Show these views' channel layers as the channels are set."""
+        """Show these views' channel layers as the channels are set (and,
+        0.24.1, not in a view hidden by Focus; also the 3D view's dimmed
+        or grey layers)."""
         for name in names:
-            for k, layer in enumerate(self.views[name].channel_layers):
-                layer.visible = self.display[k]["visible"]
+            view = self.views[name]
+            for layers in (view.channel_layers, view.mask_layers):
+                for k, layer in enumerate(layers):
+                    if k < len(self.display):
+                        set_visible(layer, self._channel_shown(name, k))
 
     def _set_side_layers(self, level: int, show: bool):
         """(0.24.0) Like XY: rebuild the XZ and YZ views whose layers do
@@ -2256,7 +2288,7 @@ class OrthoViews:
                     partial(self._on_level_shown, view))
         if show:
             for k, layer in enumerate(view.channel_layers):
-                layer.visible = self.display[k]["visible"]
+                layer.visible = self._channel_shown(view.name, k)
         if view.name == "XY":     # copy display changes to the other views
             for k, layer in enumerate(view.channel_layers):
                 for attr in DISPLAY_ATTRS:
@@ -2280,16 +2312,21 @@ class OrthoViews:
             xy_layers[k].contrast_limits = limits
         value = getattr(xy_layers[k], attr)
         self.display[k][attr] = value
-        for name in ("XZ", "YZ", "3D"):
+        for name in FOLLOWERS:
             layers = self.views[name].channel_layers
             if k < len(layers):
-                setattr(layers[k], attr, value)
+                if attr == "visible":     # (0.24.1) not while Focus hides it
+                    set_visible(layers[k], self._channel_shown(name, k))
+                else:
+                    setattr(layers[k], attr, value)
         # The 3D view's dimmed/grey layers follow contrast and visibility,
         # and (unless grey) the colour; their opacity stays fixed.
         masked = self.views["3D"].mask_layers
-        if k < len(masked) and (attr in ("contrast_limits", "gamma", "visible")
-                                or (attr == "colormap"
-                                    and self.mask_mode not in MASK_GREY)):
+        if k < len(masked) and attr == "visible":
+            set_visible(masked[k], self._channel_shown("3D", k))
+        elif k < len(masked) and (attr in ("contrast_limits", "gamma")
+                                  or (attr == "colormap"
+                                      and self.mask_mode not in MASK_GREY)):
             setattr(masked[k], attr, value)
         # (0.18.0) the crop preview's projection: the same colours; a
         # channel switched on is computed (_update_crop_projection)
@@ -2536,7 +2573,7 @@ class OrthoViews:
             if not keep:
                 view.model.reset_view()
         for k, layer in enumerate(view.channel_layers):
-            layer.visible = self.display[k]["visible"]
+            layer.visible = self._channel_shown("3D", k)    # (0.24.1) Focus
 
     def set_clip(self, clip: bool):
         """Show only the inside of the selected box in 3D (or everything)."""
@@ -2664,7 +2701,7 @@ class OrthoViews:
                     colormap=("gray" if self.mask_mode in MASK_GREY
                               else layer.colormap),
                     opacity=MASK_OPACITY[self.mask_mode], blending="additive",
-                    visible=self.display[k]["visible"])
+                    visible=self._channel_shown("3D", k))     # (0.24.1)
                 view.model.layers.insert(len(view.channel_layers) + k, masked)
                 view.mask_layers.append(masked)
         self._update_clipping()
@@ -3260,8 +3297,41 @@ class OrthoViews:
                 self._sync_shapes(view, plan)
 
     def _sync_shapes(self, view: View, plan: list | None = None):
+        """Rebuild a 2D view's region shapes (plan: from _shape_plan, if
+        made already).
+
+        (0.24.1) Never inside itself for the same view. A call that comes
+        while this view's shapes are being rebuilt (from an event napari
+        sends while the layer is emptied or filled) only notes that the
+        view needs it; the rebuild then runs once more right after the
+        first one, with the regions as they are by then. Before, the inner
+        call filled the layer and the outer one then added its shapes too:
+        twice as many shapes as regions, and napari's "Length of values (2)
+        does not match length of index (4)" (the user, 2026-12-04, with the
+        Autocropper; which event started the inner call was not found).
+        """
+        if view.name in self._shapes_busy:
+            self._shapes_again.add(view.name)
+            return
+        for _ in range(3):         # (not forever, should each pass ask again)
+            self._shapes_again.discard(view.name)
+            self._shapes_busy.add(view.name)
+            try:
+                self._fill_shapes(view, plan)
+            finally:
+                self._shapes_busy.discard(view.name)
+            if view.name not in self._shapes_again:
+                break
+            plan = None                     # the regions as they are now
+        self._shapes_again.discard(view.name)
+        self._update_widths(view)
+
+    def _fill_shapes(self, view: View, plan: list | None):
+        """The work of _sync_shapes: empty the view's shapes layer and add
+        one shape per region shown (see _shape_plan)."""
         if plan is None:
             plan = self._shape_plan(view)
+        previous = self._syncing["shapes"]  # (0.24.1) restored, not False
         self._syncing["shapes"] = True
         try:
             layer = view.shapes
@@ -3297,8 +3367,7 @@ class OrthoViews:
             layer.current_edge_color = BOX_COLORS[len(self.boxes)
                                                   % len(BOX_COLORS)]
         finally:
-            self._syncing["shapes"] = False
-        self._update_widths(view)
+            self._syncing["shapes"] = previous
 
     def _sync_box_layers(self, view: View):
         """3D wireframes: one invisible 1-voxel image per box, scaled to the
@@ -4806,6 +4875,7 @@ class OrthoViews:
         """Keep lines about 2 screen pixels wide at any zoom."""
         zoom = self._zoom(view)
         width = 2 / zoom
+        previous = self._syncing["shapes"]  # (0.24.1) restored, not False
         self._syncing["shapes"] = True
         try:
             if view.shapes is not None:
@@ -4820,7 +4890,7 @@ class OrthoViews:
             if view.seeds is not None and len(view.seeds.data):
                 view.seeds.size = SEED_SIZE / zoom
         finally:
-            self._syncing["shapes"] = False
+            self._syncing["shapes"] = previous
         # Box lines and dashes: rebuilt when the zoom changes (not on pans)
         made_for = self._dash_zoom.get(view.name)
         if made_for is None or abs(zoom / made_for - 1) > 0.01:

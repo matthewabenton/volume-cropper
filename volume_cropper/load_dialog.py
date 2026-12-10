@@ -621,14 +621,16 @@ class FileLoadDialog(QDialog):
             if k == "z" and "Z" not in axes:   # a 2D image: no z size
                 continue
             known = scene.voxel.get(k)
-            if known is None or not _same(spin.value(), known):
+            if known is None or not _same(spin.value(), known,
+                                          spin.decimals()):
                 voxel[k] = spin.value()
         unit = self.unit_combo.currentData()
         interval = self.interval_spin.value()
         t_unit = self.time_combo.currentData()
         if "T" not in axes:                    # no time: no interval
             interval, t_unit = None, scene.time_unit
-        elif scene.interval and _same(interval, scene.interval):
+        elif scene.interval and _same(interval, scene.interval,
+                                      self.interval_spin.decimals()):
             interval = None                    # as in the file
         return fi.FileChoice(
             scene=self.scene_combo.currentData(),
@@ -688,8 +690,20 @@ class FileLoadDialog(QDialog):
                             else escape(text))
 
 
-def _same(a: float, b: float) -> bool:
-    return abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-12)
+def _same(shown: float, known: float, decimals: int = 6) -> bool:
+    """Whether a number field still holds the file's value.
+
+    The field shows `decimals` decimals, so it holds the file's value
+    rounded: a CZI's frame interval of 0.0981002 s shows as 0.098100, a
+    voxel size of 0.1083333 µm as 0.108333. Both count as unchanged (from
+    the file, with the file's exact value), not as typed in. (0.24.1:
+    until 0.24.0 the rounding alone made the window say "calibration
+    entered", and the crop got the rounded value.)
+    """
+    difference = abs(shown - known)
+    rounding = 0.5 * 10.0 ** -decimals * (1 + 1e-9)    # half the last digit
+    return (difference <= rounding
+            or difference <= 1e-6 * max(abs(shown), abs(known), 1e-12))
 
 
 def _unit_text(unit: str) -> str:

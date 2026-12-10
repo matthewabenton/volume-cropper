@@ -190,7 +190,8 @@ if not HAS_WAND and hasattr(w, "levels"):
     for label in dialog.findChildren(QLabel):      # no local path
         if label.text().startswith("Kept in"):
             label.setText("Kept in <your home folder>/.volume_cropper/"
-                          "settings.json (yours only).")
+                          "settings.json (yours only; never in the tool "
+                          "folder).")
     # a neutral 4 GB, as in main_window.jpg (napari's default is a quarter
     # of this computer's memory); applied only on OK, and the dialog is
     # cancelled below, so the user's setting stays
@@ -238,8 +239,15 @@ if not HAS_WAND and hasattr(w, "object_group"):
 
     import make_demo_embryo_timelapse as lapse
     from volume_cropper.load_dialog import LoadChoice
-    lapse_dir = Path(os.environ.get("VC_LAPSE_DIR") or tempfile.mkdtemp(
-        prefix="vc_guide_lapse_"))
+    if os.environ.get("VC_LAPSE_DIR"):
+        lapse_dir = Path(os.environ["VC_LAPSE_DIR"])        # kept
+    else:
+        # (0.24.1) a folder of our own (~280 MB): deleted when the script
+        # ends (atexit also runs on sys.exit), not left in the temp folder
+        import atexit
+        import shutil
+        lapse_dir = Path(tempfile.mkdtemp(prefix="vc_guide_lapse_"))
+        atexit.register(shutil.rmtree, lapse_dir, ignore_errors=True)
     lapse_path = lapse_dir / f"{lapse.NAME}.zarr"
     if not lapse_path.exists():
         lapse.make(lapse_dir)

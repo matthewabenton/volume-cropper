@@ -3,7 +3,7 @@ title: "Volume Cropper"
 subtitle: "User guide, version 0.24.0 (beta)"
 author: "Designed and tested by Matthew Benton (EMBL). The code and this guide
   were written entirely by Claude Opus 5.5 (Anthropic), effort level “xhigh”,
-  in Claude Code for Visual Studio Code, 21 October to 4 December 2026."
+  in Claude Code for Visual Studio Code, 21 October to 9 December 2026."
 lang: en
 ---
 
@@ -421,7 +421,9 @@ Files are **read into memory**, like opening an image in Fiji without
   images open as three channels, red, green and blue;
 - the **calibration**: voxel size and frame interval, filled in from the
   file and editable, as in Fiji's *Image › Properties* (it says which values
-  are missing);
+  are missing). Values left as filled in stay the file's own, exact values,
+  even where the field shows them rounded; the *Image* part afterwards
+  lists the ones you changed ("as entered in What to load");
 - the channels, and the range of each axis to read (numbers 1, 2, 3 …, as
   in Fiji).
 
@@ -494,8 +496,10 @@ lines show where the other views' planes cut it.
   *Window*: *Link zoom/pan of the 2D views*).
 - **Arrange:** drag the borders between the views (and between the views
   and the panel) to resize them; *Focus* in a view's title bar shows that
-  view alone, *Show all* brings the four back. Drag the panel's border to
-  the window edge to close it. napari's own layer list and layer controls
+  view alone, *Show all* brings the four back. While XY is shown alone,
+  the other views read no data, which saves a lot of reading on large
+  images (they read when *Show all* brings them back). Drag the panel's
+  border to the window edge to close it. napari's own layer list and layer controls
   (left of the views) are hidden at first, as the panel has the controls
   you need; *Settings*, tab *Window*: *napari's layer panels (left)* shows
   them.
@@ -514,7 +518,10 @@ lines show where the other views' planes cut it.
   without changing the number fields it passes (click into a field to
   change it with the wheel). Pointing at a control shows a short tip.
 - **Settings…** (top right of the panel) keeps your own choices between
-  sessions (for you only, never in the tool folder), in four tabs:
+  sessions (for you only, never in the tool folder). Its first lines say
+  so, and where the file is kept; some of the settings are advanced ones,
+  such as the memory cache, whose built-in choices suit most work. Four
+  tabs:
   - **Window:** the memory cache (see *Seeing the data*); for all open
     windows at once, *Link zoom/pan of the 2D views*, *napari's layer
     panels (left)*, whether Volume Cropper's own helper layers (region
@@ -539,7 +546,7 @@ lines show where the other views' planes cut it.
   it. Only what you change from the built-in choices is kept, so later
   versions' new defaults reach you where you have not chosen otherwise.
 
-![The Settings dialog, tab *Window*: the memory cache, the choices for all open windows, and the panel's parts.](images/settings.png){width=60%}
+![The Settings dialog: what it holds and where it is kept, then tab *Window*: the memory cache, the choices for all open windows, and the panel's parts.](images/settings.png){width=60%}
 
 ## Seeing the data
 
@@ -677,7 +684,10 @@ and zoom; drawing stops), **Rectangle**, **Polygon**, **Lasso**,
 these keys. napari's other shape tools (ellipses, lines, paths and their
 keys) do nothing here, as a crop region is always a box shaped by
 polygons. XY sets y and x, XZ sets z and x, YZ sets y and z. **Finish region**
-switches the tool off and selects no region. Everything you draw goes
+switches the tool off and selects no region. A new region into which
+nothing was drawn stays as it is (the loaded image, or its middle half
+with the 3D view on), and the status bar says so: drag its edges to
+change it, or delete it. Everything you draw goes
 into the **selected region**; with none selected, drawing starts a new
 one. To change a region later, click it in the list; to select none,
 click an empty part of the list.

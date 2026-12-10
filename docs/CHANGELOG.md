@@ -3,6 +3,78 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.24.1 (2026-12-09, beta)
+
+Fixes from the user's use of 0.24.0 (2026-12-04), recorded then and
+built after the user's OK of 2026-12-09. The cropping code (`core.py`,
+apart from the version), the notebook, the command line and the
+environment are unchanged.
+
+- **Calibration counted as entered (bug):** `FileLoadDialog` compared its
+  number fields (6 decimals) with the file's values to within 1 part in a
+  million, so the rounding alone (a CZI's frame interval 0.0981002 s shown
+  as 0.098100; a voxel size of 0.1083333 µm as 0.108333) made it count as
+  entered: the Image part said "calibration entered: interval" and the
+  crop got the rounded value. `load_dialog._same` now allows half the
+  field's last digit (`decimals`). Test
+  `test_rounded_calibration_counts_as_the_files`.
+- **Autocropper console error (bug):** `OrthoViews._sync_shapes` could
+  be called again for the same view while it rebuilt that view's shapes
+  (once napari had emptied the layer); the inner call filled the layer
+  and the outer one added its shapes too, so a view held 4 shapes for 2
+  regions and napari raised "Length of values (2) does not match length
+  of index (4)" (the user's traceback, a 3D stack with the 3D view on).
+  Now a call that comes meanwhile is noted and run right after (at most
+  3 passes; the work moved to `_fill_shapes`), and `_fill_shapes` and
+  `_update_widths` restore the `shapes` guard instead of setting it to
+  False. Which event started the inner call was not found (three
+  attempts to reproduce it failed); test
+  `test_region_shapes_asked_for_again_meanwhile` forces it (fails on
+  0.24.0 with the user's error).
+- **Views hidden by Focus read nothing (bug, the user's report of
+  2026-12-09):** with *Focus* on XY, a level-0 image on the group drive
+  (4 channels, 1796 x 4591 x 3475 voxels, chunks 64 x 64 x 128) took more
+  than 10 s to switch a channel back on. `set_focus` only hid the other
+  views' frames; their channel layers stayed visible in napari, which
+  loads a visible layer even in a hidden view, so XZ and YZ (at XY's
+  level with *Like XY*, never drawn, so over their whole plane) loaded
+  about 3 GB of chunks per channel, ~13 GB for 4, more than napari's
+  cache (8.5 GB) keeps. Now `OrthoViews._loads` / `_channel_shown`: the
+  XZ, YZ and 3D views' channel layers (and the 3D view's dimmed layers)
+  are switched off while Focus hides them and back on with *Show all*
+  (`set_focus`, `_copy_display`, `_show_channel_layers`, the layer and 3D
+  builders); XY always loads (the channels' settings follow its layers).
+  Measured on a local level-0 image, XY focused, 100 %: switching on
+  after a cleared cache read 122 files (55 MB, 0.18 s) instead of 562
+  (241 MB, 0.72 s); with the cache, 2 reads instead of 6. Test
+  `test_views_hidden_by_focus_read_nothing` (fails on 0.24.0).
+- **Finish region keeps an untouched new region** (the user's choice):
+  until 0.24.0, *New region* then *Finish region* removed the region
+  without a word, which the user took for a bug. Now it stays as it is
+  (the loaded region, or its middle half with the 3D view on) and the
+  status bar says so. `test_new_region_with_3d_view` updated.
+- **Image part for files read into memory:** "(+ 1 smaller copy for the
+  views)" (was "copies"); entered calibration in words, e.g. "voxel size
+  x, y and time interval as entered in What to load" (was "calibration
+  entered: x, y, interval"); "Crops are saved as OME-TIFF files
+  (.ome.tif)" or "TIFF files (.tif)" (was the ending only).
+- **Settings dialog:** an intro at the top (the user's own default
+  settings, kept between sessions; the *Window* tab for all open windows;
+  some advanced settings) and the file's place right under it (was at the
+  bottom; plain text). Test `test_settings_dialog_says_what_it_is_at_the_top`.
+- **Development:** `dev/guide_screenshots.py` deletes the synthetic
+  time-lapse it makes (~280 MB per run, left in the temp folder until
+  now) when it ends, unless `VC_LAPSE_DIR` names one;
+  `score_demo_embryos.drawn_outlines(fractions=...)`, used by
+  `dev/demo_movies.py` for YZ slices 0.35 and 0.5 (at 0.65 the curved
+  demo embryo is cut in two, and the film showed the window's "polygons
+  disagree" warning).
+- **Tests:** 324 (4 new, named above); all passed on the release under
+  Python 3.14 (env `volume_cropper_dev`), 3.12 and 3.13 (envs
+  `volume_cropper_py312`, `volume_cropper_py313`).
+- **Documents:** guide (*Finish region*, Settings, calibration, *Focus*),
+  patch notes, the Settings picture.
+
 ## 0.24.0 (2026-12-04, beta)
 
 The UI revamp from the user's feedback on 0.23.5 (12 items, 2026-12-03),

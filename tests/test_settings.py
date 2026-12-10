@@ -411,6 +411,32 @@ def test_settings_dialog_gives_back_the_choices():
         dialog.deleteLater()
 
 
+def test_settings_dialog_says_what_it_is_at_the_top(qtbot):
+    """(0.24.1, the user's wish of 2026-12-04) The Settings dialog starts
+    with what it holds: the user's own defaults, that some are advanced,
+    and where they are kept (the path as it is, as plain text), above the
+    tabs."""
+    from qtpy.QtCore import Qt
+    from qtpy.QtWidgets import QLabel
+
+    from volume_cropper import crop_gui
+    from volume_cropper import settings
+    with _OwnSettings() as where:
+        dialog = crop_gui.SettingsDialog()
+        qtbot.addWidget(dialog)
+        layout = dialog.layout()
+        top = [layout.itemAt(k).widget() for k in range(layout.count())]
+        tabs_at = top.index(dialog.tabs)
+        labels = [w for w in top[:tabs_at] if isinstance(w, QLabel)]
+        assert len(labels) == 2, labels
+        intro, kept = labels
+        assert "Your own default settings" in intro.text()
+        assert "advanced settings" in intro.text()
+        assert kept.textFormat() == Qt.TextFormat.PlainText
+        assert kept.text().startswith(f"Kept in {settings.path()} ")
+        assert str(where) in kept.text()
+
+
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__]))

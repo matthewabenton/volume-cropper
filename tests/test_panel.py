@@ -1049,6 +1049,166 @@ def test_projection_waits_for_a_depth(tool_window, qtbot):
             qtbot.wait(300)
 
 
+def test_rounded_calibration_counts_as_the_files(tool_window, qtbot):
+    """(0.24.1, the user's CZI time-lapse of 2026-12-04) What to load
+    shows the calibration with 6 decimals: a frame interval of 0.0981002 s
+    as 0.098100, a pixel of 0.1083333 µm as 0.108333. Left as they are,
+    they are the file's own values, not "entered" (until 0.24.0 the
+    rounding alone counted as entered, and the crop got the rounded
+    value); a real change still counts. The Image part then says what was
+    entered in words, "1 smaller copy" (not "copies"), and names the
+    crops' file type."""
+    import tifffile
+
+    from volume_cropper import file_images as fi
+    from volume_cropper.load_dialog import FileLoadDialog
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "lapse.tif"
+        tifffile.imwrite(path, np.zeros((5, 300, 300), np.uint16),
+                         imagej=True,
+                         resolution=(1 / 0.1083333, 1 / 0.1083333),
+                         metadata={"axes": "TYX", "unit": "um",
+                                   "finterval": 0.0981002})
+        reader = fi.open_file(path)
+        try:
+            dialog = FileLoadDialog(reader, fi.FileChoice())
+            qtbot.addWidget(dialog)
+            assert dialog.interval_spin.value() == 0.0981     # (rounded)
+            choice = dialog.choice()
+            assert choice.interval is None, choice        # the file's
+            assert choice.voxel is None, choice
+            dialog.interval_spin.setValue(0.2)            # real changes
+            dialog.voxel_spins["x"].setValue(0.108)
+            choice = dialog.choice()
+            assert choice.interval == 0.2
+            assert choice.voxel == {"x": 0.108}
+        finally:
+            reader.close()
+        viewer, panel = tool_window()
+        try:
+            panel.open_image(path, file_choice=fi.FileChoice())
+            qtbot.wait(300)
+            # the file's value, not the field's rounded 0.108333 (a TIFF
+            # keeps it as a fraction: equal to about 10 decimals)
+            assert abs(panel.image.levels[0].scale[-1] - 0.1083333) < 1e-9
+            text = panel.image_info.text()
+            assert "entered" not in text, text
+            assert "(+ 1 smaller copy for the views)" in text, text
+            assert "Crops are saved as TIFF files (.tif)." in text, text
+            panel.open_image(path, file_choice=fi.FileChoice(
+                voxel={"x": 0.2, "y": 0.2}, interval=2.0))
+            qtbot.wait(300)
+            assert ("voxel size x, y and time interval as entered in What "
+                    "to load") in panel.image_info.text()
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_region_shapes_asked_for_again_meanwhile(tool_window, qtbot):
+    """(0.24.1, the user's console error of 2026-12-04 with the
+    Autocropper) A rebuild of a view's region shapes that is asked for
+    while that view's shapes are being rebuilt (here from napari's data
+    event once the layer is emptied, which fits the user's traceback)
+    waits and runs right after: every view ends with one shape and one name per
+    region. Until 0.24.0 the layer got 4 shapes for 2 regions, and napari
+    raised "Length of values (2) does not match length of index (4)"."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            panel._add_box()
+            panel._add_box()
+            qtbot.wait(300)
+            ortho = panel.ortho
+            view = ortho.views["YZ"]
+            asked = []
+
+            def ask_again(event):
+                # once, when napari has emptied the layer ("removed"; in
+                # the user's traceback the inner call came then: it filled
+                # the empty layer, and the outer call added its shapes too)
+                action = getattr(getattr(event, "action", None), "value",
+                                 None)
+                if action == "removed" and not asked:
+                    asked.append(True)
+                    ortho._sync_shapes(view)
+
+            view.shapes.events.data.connect(ask_again)
+            try:
+                panel._refresh(select=0)
+                qtbot.wait(300)
+            finally:
+                view.shapes.events.data.disconnect(ask_again)
+            assert asked
+            for name in ("XY", "XZ", "YZ"):
+                shown = ortho.views[name]
+                assert len(shown.shape_boxes) == 2, name
+                assert len(shown.shapes.data) == 2, name
+                assert list(shown.shapes.features["name"]) == [
+                    ortho._shape_label(i, shown.plane, key) for i, key in
+                    zip(shown.shape_boxes, shown.shape_keys)], name
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_views_hidden_by_focus_read_nothing(tool_window, qtbot):
+    """(0.24.1, the user's report of 2026-12-09: switching a channel back
+    on took more than 10 s with XY focused, on a large 4-channel image on
+    the group drive.) While Focus shows XY alone, the XZ, YZ and 3D views'
+    channel layers stay switched off in napari, so switching channels
+    makes napari load data only for XY; Show all switches the other views'
+    layers back on, for the channels that are on. Until 0.24.0 the hidden
+    views loaded their whole planes again each time."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "src.zarr"
+        make_test_image(path)                    # 3 channels
+        viewer, panel = _window_with_image(tool_window, qtbot, path)
+        try:
+            panel.show_3d_check.setChecked(True)
+            qtbot.wait(300)
+            ortho = panel.ortho
+            followers = ("XZ", "YZ", "3D")
+            assert all(layer.visible for name in followers
+                       for layer in ortho.views[name].channel_layers)
+            ortho.set_focus("XY")
+            qtbot.wait(100)
+            for name in followers:
+                assert not any(layer.visible for layer
+                               in ortho.views[name].channel_layers), name
+            # napari's set_data event: a layer loaded new data
+            loaded = []
+            for name in followers:
+                for layer in ortho.views[name].channel_layers:
+                    layer.events.set_data.connect(
+                        lambda event, name=name: loaded.append(name))
+            xy = ortho.views["XY"].channel_layers
+            xy_loaded = []
+            xy[1].events.set_data.connect(
+                lambda event: xy_loaded.append(1))
+            ortho.set_channel_visible(1, False)
+            ortho.set_channel_visible(2, False)
+            ortho.set_channel_visible(1, True)
+            qtbot.wait(300)
+            assert loaded == []                  # the hidden views: nothing
+            assert xy_loaded                     # XY loaded channel 1 again
+            assert [layer.visible for layer in xy] == [True, True, False]
+            assert [d["visible"] for d in ortho.display] == [True, True,
+                                                             False]
+            ortho.set_focus(None)                # Show all
+            qtbot.wait(300)
+            for name in followers:
+                assert [layer.visible for layer
+                        in ortho.views[name].channel_layers] == [
+                            True, True, False], name
+            assert set(loaded) == set(followers)  # they load now
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__]))

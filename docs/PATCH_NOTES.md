@@ -1,11 +1,37 @@
 ---
-title: "Volume Cropper 0.24.0"
-subtitle: "Patch notes: what is new since 0.8.1 (beta, 4 December 2026)"
+title: "Volume Cropper 0.24.1"
+subtitle: "Patch notes: what is new since 0.8.1 (beta, 9 December 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.24.1 (9 December 2026): fixes
+
+- **Calibration "entered" although you typed nothing:** for a file read
+  into memory, *What to load* shows the voxel size and frame interval
+  rounded to 6 decimals, and the rounding alone counted as a value you
+  had entered (e.g. a CZI's frame interval). Values left as filled in are
+  now the file's own, exact values.
+- **Switching a channel back on was slow with *Focus* on XY** (more than
+  10 seconds on a large 4-channel image on a network drive): the hidden
+  XZ and YZ views still loaded their whole planes, far more data than the
+  memory cache could keep. Views hidden by *Focus* now read nothing until
+  *Show all* brings them back; switching channels in XY alone reads only
+  what XY shows.
+- **The Autocropper's console error** ("Length of values (2) does not
+  match length of index (4)"): the regions' shapes in one view could be
+  drawn twice at once. That can no longer happen.
+- **Finish region** right after *New region*, with nothing drawn, now
+  keeps the new region (the loaded image, or its middle half with the 3D
+  view on) and says so in the status bar. Before, it removed the region
+  without a word.
+- **Clearer Image part** for files read into memory: "1 smaller copy";
+  which calibration values you entered, in words; and the crops' file
+  type ("OME-TIFF files (.ome.tif)").
+- **Settings** starts with a few lines on what it is: your own default
+  settings, where they are kept, and that some are advanced settings.
 
 # 0.24.0 (4 December 2026): a tidier window, crop windows, editing in 2D
 
