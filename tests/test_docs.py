@@ -76,3 +76,14 @@ def test_readme_links_lead_to_files():
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__]))
+
+
+def test_guide_names_this_version():
+    """(0.25.0) The guide's title page names the tool's version (without a
+    ".devN" ending): 0.24.1 went out with "version 0.24.0" there."""
+    core = (ROOT / "volume_cropper" / "core.py").read_text(encoding="utf-8")
+    version = re.search(r'^__version__ = "([^"]+)"', core, re.M).group(1)
+    version = re.sub(r"\.dev\d+$", "", version)
+    head = (ROOT / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    head = head[:head.index("\n---", 4)]          # the title block
+    assert f'subtitle: "User guide, version {version} (beta)"' in head

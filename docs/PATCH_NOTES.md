@@ -1,11 +1,26 @@
 ---
-title: "Volume Cropper 0.24.1"
-subtitle: "Patch notes: what is new since 0.8.1 (beta, 9 December 2026)"
+title: "Volume Cropper 0.25.0"
+subtitle: "Patch notes: what is new since 0.8.1 (beta, 11 December 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.25.0 (11 December 2026): the memory line
+
+- **The memory line** under the panel, like the memory figure in Fiji's
+  status bar: how much memory Volume Cropper uses, how much of that is the
+  memory cache, and how much the computer still has free. **Free memory**
+  empties the cache and frees memory no longer in use, then says how much
+  was freed. Data the views still show stay in memory: switch off the 3D
+  view or channels you don't need first to free those too.
+- **"Opened:" instead of "Loaded:"** in the *Image* part: "Loaded: the
+  whole image" read as if all of the image were in memory. It now names
+  the part of the image opened, and says that the views read only the
+  parts they show.
+- **The guide's title page** names its version again (0.24.1's still said
+  0.24.0).
 
 # 0.24.1 (9 December 2026): fixes
 

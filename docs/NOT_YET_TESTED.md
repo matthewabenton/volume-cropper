@@ -24,10 +24,13 @@ issue on the tool's GitHub page), also when it worked.
   since 0.23.3 it starts napari through `start_napari.py`, with the
   fix for desktops without a graphics card; run on Windows only (the
   file starts napari), not yet on Linux, BARD or a Mac.
-- **Python 3.12 and 3.13** (the environment installs 3.14): all 324
-  automatic tests of 0.24.1 passed under both (9 December 2026), with the
-  same package versions, on Windows only. The maintainer tried the window
-  briefly under both with 0.23.6, not yet with 0.24.0 or 0.24.1.
+- **The memory line (0.25.0):** measured on Windows only. On Linux
+  (e.g. remote desktops) and a Mac, *Memory used* is the program's
+  resident memory, as `top` shows it; not yet compared there.
+- **Python 3.12 and 3.13** (the environment installs 3.14): all 330
+  automatic tests of 0.25.0 passed under both (10 December 2026), with
+  the same package versions, on Windows only. The window was tried
+  briefly under both with 0.23.6, not yet with 0.24.0 or later.
 
 # File formats
 
@@ -135,11 +138,16 @@ the real window on synthetic images (4 December 2026). Not yet:
   whole message.
 - **Switching channels with *Focus* on XY (fixed in 0.24.1):** measured
   on a local image (level 0, 100 %): switching a channel on reads only
-  what XY shows (about a quarter of the data before). Not yet tried on
-  the large image on a network drive where the slowness was seen. With
-  all four views shown, a large image at level 0 still reads whole side
-  planes per channel (*XZ and YZ resolution*: *Like XY*); a coarser
-  level there reads much less.
+  what XY shows (about a quarter of the data before). Measured on the
+  large 4-channel image on a network drive where the slowness was seen
+  (10 December 2026, wired network, level 0, 100 %): switching a channel
+  on takes about 0.2 s and reads nothing while its data are in the
+  memory cache; after moving through z while it was off, about 2.4 s.
+  Moving into the next block of planes of that file (64 planes deep)
+  reads about 120 MB per channel shown. With all four views shown, a
+  large image at level 0 still reads whole side planes per channel
+  (*XZ and YZ resolution*: *Like XY*); a coarser level there reads much
+  less.
 
 # Other parts
 

@@ -80,6 +80,11 @@ def midpoint(k):
 viewer, w = crop_gui.open_window(show=True)
 win = viewer.window._qt_window
 win.resize(1700, 1050)
+# (0.25.0) the memory line shows the guide's example numbers, never this
+# computer's (the guide says nothing about the computer it was made on)
+w.memory_bar.timer.stop()
+w.memory_bar.label.setText("Memory used: 2.0 GB (cache 1.5 GB of 4.0 GB)\n"
+                           "Computer: 10.0 GB of 16.0 GB free")
 pump(1)
 
 

@@ -87,6 +87,7 @@ from volume_cropper.crop_window import (TIFF, WHOLE, ZARR, CropItem,
                                         CropRequest, CropWindow)
 from volume_cropper.levels_panel import LevelsPanel
 from volume_cropper.load_dialog import FileLoadDialog, LoadChoice, LoadDialog
+from volume_cropper.memory_bar import MemoryBar      # (0.25.0)
 
 try:                       # to show how much opening read (napari needs it)
     import psutil
@@ -1903,7 +1904,10 @@ class CropWidget(QWidget):
             text = (f"OME-Zarr {image.ome_version}{zipped}, level 0: {shape} "
                     f"({axes}), {size}; {len(image.levels)} levels.\n"
                     f"Size: {', '.join(sizes)}.\n"
-                    f"Loaded: {self._loaded_summary()}.")
+                    # (0.25.0, the user's feedback) was "Loaded: the whole
+                    # image", which read as if all of it were in memory
+                    f"Opened: {self._loaded_summary()}. "
+                    "The views read only the parts they show.")
         if self.ortho.flat:
             text += "\nA 2D image (one plane): only the XY view is shown."
         if any(self._is_time(axis) for axis in image.range_axes):
@@ -1912,7 +1916,8 @@ class CropWidget(QWidget):
         return text
 
     def _loaded_summary(self) -> str:
-        """The loaded region, e.g. "z 448–640 µm (levels 0–6)"."""
+        """The part of the image opened (chosen in What to load), e.g.
+        "z 448–640 µm (levels 0–6)", or "the whole image"."""
         image, region = self.image, self.ortho.region
         if region.whole:
             return "the whole image"
@@ -4506,7 +4511,16 @@ def attach_panel(viewer) -> CropWidget:
     scroll.setWidgetResizable(True)
     scroll.setWidget(widget)
     scroll.setMinimumWidth(180)     # can be dragged this narrow
-    widget.ortho.add_side_panel(scroll)
+    # (0.25.0, the user's wish) the memory line under the panel, outside
+    # its scroll area: always in sight
+    side = QWidget()
+    column = QVBoxLayout(side)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(0)
+    column.addWidget(scroll, 1)
+    widget.memory_bar = MemoryBar()
+    column.addWidget(widget.memory_bar)
+    widget.ortho.add_side_panel(side)
     keep_window(viewer, widget)
     return widget
 

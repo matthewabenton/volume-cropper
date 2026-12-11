@@ -3,6 +3,56 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.25.0 (2026-12-11, beta)
+
+The user's wishes of 2026-12-10 after using 0.24.1, built after the
+user's OK the same day. The cropping code (`core.py`, apart from the
+version), the notebook, the command line and the environment are
+unchanged.
+
+- **Memory line (new `volume_cropper/memory_bar.py`):** `MemoryBar` under
+  the side panel, outside its scroll area, so it stays in sight
+  (`attach_panel` puts the scroll area and the bar in one column;
+  `CropWidget.memory_bar`). Every 2 s it shows the program's memory
+  (psutil `rss`, the working set), napari's cache (`total_bytes` of
+  `available_bytes`; "cache off" when napari's setting is off) and the
+  computer's free memory (`virtual_memory().available` of `total`).
+  *Free memory* runs `napari_cache().clear()` and `gc.collect()`; for 6 s
+  the second line then shows how much the program has given back since
+  the click, measured again at each refresh (napari lets go of some data a
+  moment later). Measured on the demo embryo (3 channels, 3D at level 0):
+  cache 1.3 GB, program 1.7 GB; *Free memory* gave back 0.3 GB with the 3D
+  view on (much of the cache is the same data the views still hold) and
+  0.9 GB (down to 0.8 GB) with the 3D view switched off first.
+  `dev/guide_screenshots.py` puts the guide's example numbers on the line,
+  never those of the computer the pictures are made on.
+- **Image part:** "Loaded: ..." is now "Opened: ... The views read only
+  the parts they show." (the user found "Loaded: the whole image"
+  misleading: it read as if all of the image were in memory).
+- **Guide title page:** version 0.25.0; 0.24.1's still said 0.24.0. New
+  test `test_guide_names_this_version` (`tests/test_docs.py`) compares it
+  with `__version__`.
+- **Tests:** 330 (6 new: 5 in `tests/test_memory_bar.py`, 1 named above).
+  All 330 passed under Python 3.13 (env `volume_cropper_py313`). Under
+  3.14 (`volume_cropper_dev`) and 3.12 (`volume_cropper_py312`) 329
+  passed in the full run; the one failure was
+  `test_use_this_window_turns_it_into_the_tool`, which still expected the
+  panel's scroll area directly next to the views (now a column holds it
+  and the memory line). Corrected, its file (`tests/test_plugin.py`, 23
+  tests) then passed under both.
+- **Measured on the user's large image** (4 channels, level 0 about
+  229 GB, chunks 64 x 64 x 128 voxels, on a network drive, wired network,
+  2026-12-10; *Focus* on XY at 100 %): a channel switched on with its data
+  cached took 0.16-0.18 s and read nothing (most of it dask building and
+  optimizing the slice's graph over ~320 chunks; ~0.06 s the Levels
+  histogram; ~0.02 s drawing); switched on after moving 64 planes while
+  off, 2.4 s (138 MB read); moving into the next 64 planes with 4
+  channels shown, 6-8 s (~480 MB); a channel read with an empty cache,
+  117 MB in 1.0 s (the wired network's limit).
+- **Documents:** guide (*The window*: the memory line and the Image part's
+  *Opened*; *Memory cache*; *If something goes wrong*), patch notes, and
+  the three pictures of the whole window retaken.
+
 ## 0.24.1 (2026-12-09, beta)
 
 Fixes from the user's use of 0.24.0 (2026-12-04), recorded then and

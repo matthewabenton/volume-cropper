@@ -626,9 +626,13 @@ def test_use_this_window_turns_it_into_the_tool(make_viewer, qtbot):
             assert crop_gui.is_tool_viewer(viewer), messages
             tool = [w for v, w in crop_gui._WINDOWS if v is viewer][0]
             # the tool's panel sits next to the views (not in a dock that
-            # could be closed); the small panel's dock is gone
-            assert tool.ortho._outer.indexOf(tool.parentWidget()
-                                             .parentWidget()) == 1
+            # could be closed); the small panel's dock is gone. (0.25.0)
+            # Next to the views: a column with the panel's scroll area
+            # and the memory line under it
+            side = tool.memory_bar.parentWidget()
+            assert tool.ortho._outer.indexOf(side) == 1
+            scroll = tool.parentWidget().parentWidget()   # (via viewport)
+            assert scroll.parentWidget() is side
             docks = viewer.window._qt_window.findChildren(QDockWidget)
             assert not any(d.widget() is panel for d in docks)
             assert np.array_equal(np.asarray(tool.image.levels[0].array[:]),
