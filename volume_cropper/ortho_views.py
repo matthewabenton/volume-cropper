@@ -1799,6 +1799,8 @@ class OrthoViews:
             self.set_focus(None)
         for button in self._focus_buttons.values():
             button.setVisible(not flat)
+        # (0.26.0) no crosshairs on a 2D image (see set_crosshairs)
+        self.set_crosshairs(self.show_crosshairs)
 
     def _connect_views(self):
         for name in VIEWS_2D:
@@ -1986,7 +1988,7 @@ class OrthoViews:
                 ndim=2, name="crosshair", opacity=0.7,
                 metadata=dict(HELPER),
                 blending="translucent_no_depth",
-                visible=self.show_crosshairs,
+                visible=self.show_crosshairs and not self.flat,  # (0.26.0)
                 units=layer_units(image, list(view.plane)),
                 axis_labels=list(view.plane))
             view.model.layers.append(view.crosshair)
@@ -4733,7 +4735,8 @@ class OrthoViews:
         plane_of = {z: "XY", y: "XZ", x: "YZ"}
         for name in VIEWS_2D:
             view = self.views[name]
-            if view.crosshair is None:
+            # (0.26.0) a 2D image hides them (set_crosshairs): skip the work
+            if view.crosshair is None or self.flat:
                 continue
             v, h = view.plane
             (v0, v1), (h0, h1) = self.extent(v), self.extent(h)
@@ -4758,12 +4761,15 @@ class OrthoViews:
         self._update_3d_planes()
 
     def set_crosshairs(self, show: bool):
-        """Show or hide the crosshair lines in the 2D views."""
+        """Show or hide the crosshair lines in the 2D views. (0.26.0) A 2D
+        image (one z plane) never shows them: with only the XY view there
+        is no other view whose plane they would mark."""
         self.show_crosshairs = show
         with self._display_only():
             for name in VIEWS_2D:
                 if self.views[name].crosshair is not None:
-                    set_visible(self.views[name].crosshair, show)
+                    set_visible(self.views[name].crosshair,
+                                show and not self.flat)
 
     def set_marks(self, show: bool):
         """(0.20.0) Show or hide the selected box's × marks in the 2D views

@@ -3,6 +3,155 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.26.0 (2026-12-15, beta)
+
+Timepoints in the Autocropper and in the crop windows (the user's layout
+of 2026-12-14: "When not using autocropper, the timelapse range to use
+only matters for the output, so it should be a new option in the output
+windows. At the same time, it is very important for autocropper so the
+first/last/every settings should be in the autocropper part, but they
+should be greyed out when no timelapse is there"; their choices: the crop
+window's timepoints apply to every region alike, and start at the
+Autocropper's First and Last, every one), plus two fixes for 2D images.
+The cropping code (`core.py`), the regions file, the notebook and the
+command line are unchanged: crops and regions files are the same as with
+0.25.0, and the library keeps each region's own time range and `t_step`.
+
+- **`timepoints.py`** (new): `TimepointsBox`, the *First*, *Last*,
+  *Every* fields (numbers 1, 2, 3 with their times beside them; optional
+  *here* buttons), *All timepoints* and a summary line ("58 timepoints:
+  40 to 950 min, every 20 min."); `values()` (first, last, every),
+  `time_range()` (the times of first and last, frame centres, as
+  `box.ranges` holds them), `set_usable()` (greyed out also without a
+  time-lapse); helpers `frames`, `time_of`, `numbers`, `summary`, which
+  `crop_gui`'s `_t_frames`, `_t_time`, `_t_numbers` now call.
+- **The crop windows** (`crop_window.py`): a *Timepoints* group, shown for
+  images with more than one timepoint; `CropRequest.timepoints` (first,
+  last, every; None = each region's own, and for other images).
+  `crop_items` gives each crop's copy of its region that time range and
+  `t_step`, so the list's sizes and the crop follow the box; the regions
+  themselves are unchanged. `crop_request` starts with the Autocropper's
+  First and Last, every 1. A moving region outside the timepoints it was
+  fitted on stays where its object was found first or last
+  (`core.track_shift`, unchanged).
+- **The Autocropper** (`autocrop_panel.py`): a *Timepoints searched*
+  group above *Moving region* (`ObjectFinder.timepoints`), set in
+  `image_changed` to the loaded timepoints, every 1, and usable only with
+  the group ticked and a time-lapse open. `_use_timepoints(region)` sets
+  the search's time range to First..Last and returns Every, for *Fit
+  region to object*, *Fit all regions* and *Fit to seeds* alike (with or
+  without a region selected); `_seeds_outside` notes seeds outside
+  First..Last. `_fitted` leaves a region's own time range as it is (until
+  now it became the first to the last timepoint where the object was
+  found): the crop window chooses the timepoints. `autocrop.find_object(...,
+  t_step=n)` (default 1, unchanged for the library): `times` = every n-th
+  of the t range, `ObjectBox.t_step`; a seed's timepoint counts as the
+  nearest one searched (`_nearest_position`, also in `split_objects`,
+  which assumed consecutive timepoints); `describe` says "of N
+  timepoint(s) searched (every n)". A seed follows its object from one
+  searched timepoint to the next, so with large steps a fast object is
+  lost sooner (the tests' blob, which moves further than its size
+  between every 2nd timepoint: found at 1 of 3).
+- **Removed from the panel:** the timepoint fields per region
+  (`range_spins[t]`, `t_step_spin`; until 0.25 a row of Ranges). Settings:
+  no `autocropper.kept_only`, no part `timelapse` (unknown keys in a
+  settings file are ignored). Built and replaced the same day, never
+  released: a *Time-lapse* part per region under *Crop regions*, a tick
+  box *Search only the kept timepoints* (8787ad0), and *Fit to seeds*
+  taking the selected region's timepoints (ceda007, after the user's
+  report that *Fit to seeds* ignored the Time-lapse part).
+- **Tests:** `test_timepoints_in_the_autocropper_and_the_crop_windows`,
+  `test_fit_to_seeds_searches_the_autocroppers_timepoints`,
+  `test_search_every_nth_timepoint` (`tests/test_moving.py`);
+  `test_autocropper_fit_over_one_timepoint` sets the timepoint in the
+  Autocropper. Visible check `dev/timelapse_0_26_gui_test.py`. The 0.11
+  check scripts `dev/time_0_11_gui_test.py` and `dev/gui_timelapse_test.py`
+  no longer run (they drive the removed fields).
+- **Threshold outline on a 2D image (bug, the user's report of
+  2026-12-14, a 2D CZI time-lapse):** with the Autocropper's threshold
+  outline shown, every cursor move raised "ValueError: Input array must be
+  at least 2x2" (scikit-image's `find_contours`, called from
+  `SearchVolume.contours` for the XZ and YZ views, whose slice of a 2D
+  image is one voxel thin). `SearchVolume.contours` now returns no lines
+  for a slice thinner than 2 voxels (also a search one plane deep). The
+  other `find_contours` calls pad their arrays first and were not
+  affected. Test `test_outline_of_a_2d_image` (fails on 0.25.0 with the
+  user's error); `tests/test_autocrop.py` 39/39.
+- **No crosshairs on a 2D image** (the user's wish of 2026-12-14): with
+  only the XY view there is no other view whose plane they would mark.
+  `OrthoViews` makes the crosshair layers invisible while `flat` (when
+  built, in `set_crosshairs` and in `_set_flat`) and skips drawing them;
+  the panel's *crosshairs* tick box is greyed out for a 2D image (it keeps
+  its state, so the next 3D image shows them again), with its own
+  tooltip. Test `test_no_crosshairs_on_a_2d_image` in `tests/test_panel.py`
+  (fails on the old code).
+- **Images that reach the window another way** (the user's report of
+  2026-12-14: a colleague on a Mac could not adjust the intensity or make
+  a new region; the user found that the colleague had dragged the
+  .ome.zarr onto the open window). napari's `QtViewer.dropEvent` opened
+  it with napari's reader (napari-ome-zarr): the layers showed in the XY
+  view, but the panel had no image (`self.image` None), so the Levels
+  boxes stayed disabled and `_new_region` returned silently. Dropped onto
+  XZ, YZ or 3D, napari opened it into that view's hidden `ViewerModel`.
+  Not Mac-specific. Now `attach_panel` installs `_DropOpener` (an event
+  filter for DragEnter, DragMove and Drop with URLs) through
+  `watch_drops`: on the main window and EVERY widget in it that accepts
+  drops, again after each image opens (its new controls). (The first
+  version, f513b44, watched only the main window and the four views'
+  `QtViewer`s; over an empty XY view napari's `QtWelcomeWidget` ("Drag
+  image(s) here to open") takes drops itself and passes them to
+  `QtViewer.dropEvent` through a signal, so the user's drop there went to
+  napari's reader again: the user's report of 2026-12-15. Test drops now
+  go to every drop-accepting widget; the visible check finds the widget
+  Qt hands a drop to, under the pointer.) A drop calls
+  `CropWidget.open_dropped(paths)` once the drop has ended (a dialog
+  during the drop would keep the file manager waiting): the first path
+  opens with `open_image(path, ask=True)`, as with *Open…*; more items
+  are named in the status bar. `viewer.layers.events.inserted` ->
+  `_napari_layer_added`: image layers with a reader source (path,
+  reader_plugin or sample; the panel's own layers have none) are
+  collected and offered once (`_offer_napari_layers`) through
+  `open_layers(layers, keep=True, intro=...)`, whose new `intro` is put
+  before the plugin's question "Open the file itself?" (or, for layers
+  from no file the tool can open, asks "Use the layers?" first). The
+  napari plugin's own dock is unchanged. Tests
+  `test_a_dropped_file_opens_in_volume_cropper` and
+  `test_an_image_napari_opened_is_offered_to_the_panel`
+  (`tests/test_log_and_drops.py`; both fail on the old code within
+  seconds: napari's `_qt_open` is recorded instead of run, as it would
+  open a reader dialog).
+- **A log file** (the user's wish of 2026-12-14, "so we can get that in
+  future"): new `log_file.py`, with Python's `logging` (logger
+  "volume_cropper", a NullHandler while off). Switched on by the setting
+  `log_file` (Settings, tab *Window*, group *Problem reports*: *Keep a log
+  file*, the log's path, *Show the log's folder*; started when a window
+  opens, and at OK when the tick changes) or by `--log` (one session).
+  File: `volume_cropper.log` next to the settings file; appended per
+  session; renamed to `volume_cropper.previous.log` when larger than
+  `MAX_BYTES` (5 MB) at the start. Written: a header (version, command
+  line, Python and platform), napari's `sys_info` (as `napari --info`,
+  once a Qt application runs), `_load`'s "Opening" and "Opened" lines (an
+  "Opening" without "Opened" shows where opening stopped), drops, the
+  offers, crops started, done and stopped (with traceback), every
+  `QMessageBox` and other `QDialog` shown, and every Drop event with its
+  target widget, window and files, also when napari takes it (one
+  application-wide event filter, `_MessageWatcher`), every layer napari
+  reads from a file (`_napari_layer_added`), napari's
+  notifications with their traceback (`notification_ready`; napari prints
+  them in the terminal only if its console notification level says so,
+  which is off by default), the terminal's lines (`sys.stdout` and
+  `sys.stderr` copied by `_Tee`, still shown), and faulthandler's report
+  of a crash in C code. `--version` for the window (until now only
+  `core.py` had it). Tests `test_the_log_file`,
+  `test_log_switched_on_by_setting_or_command_line`. The "Opened" line
+  joins the panel's image summary with spaces (was "; ", which gave
+  ".;").
+- **Docs:** `NOT_YET_TESTED.md` and `PATCH_NOTES.md` name Matthew Benton
+  where they said "the maintainer"; the Autocropper note of 0.17.0 asks for
+  reports on GitHub Issues. A real drop from File Explorer onto the
+  empty window, tried by the user on Windows (2026-12-15), is in
+  `NOT_YET_TESTED.md`.
+
 ## 0.25.0 (2026-12-11, beta)
 
 The user's wishes of 2026-12-10 after using 0.24.1, built after the

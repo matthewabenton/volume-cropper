@@ -1,9 +1,9 @@
 ---
 title: "Volume Cropper"
-subtitle: "User guide, version 0.25.0 (beta)"
+subtitle: "User guide, version 0.26.0 (beta)"
 author: "Designed and tested by Matthew Benton (EMBL). The code and this guide
   were written entirely by Claude Opus 5.5 (Anthropic), effort level “xhigh”,
-  in Claude Code for Visual Studio Code, 21 October to 10 December 2026."
+  in Claude Code for Visual Studio Code, 21 October to 15 December 2026."
 lang: en
 ---
 
@@ -170,6 +170,8 @@ it with `VOLUME_CROPPER_GL=egl bash <tool folder>/volume_cropper.sh` (or
   `volume_cropper.sh`). The *What to load* dialog appears first.
 - **Pre-select channels:** add `--channels 0` (or e.g. `--channels 0,2`).
   Only these are ticked in the *What to load* dialog.
+- **Keep a log file** for this session: add `--log` (see *Getting help*).
+  `--version` prints the version and stops.
 - The launchers look for conda in the usual places and use the environment
   `volume_cropper`; without it they stop and say how to create it. Another
   conda folder or environment name can be set with the variables
@@ -287,7 +289,8 @@ installation chapter. A group's shared copy may keep them in a folder next
 to the tool folder.
 
 1. **Open…** (top right) is a menu: choose *OME-Zarr image (.zarr
-   folder)…* and pick the `.zarr` folder. In the *What to load* dialog,
+   folder)…* and pick the `.zarr` folder (or drag the folder onto the
+   window). In the *What to load* dialog,
    press **Load** (for the demo everything is small; for large images see
    the next chapter).
 2. Press **New region** (under *Crop regions*). Hover over the XY view
@@ -307,7 +310,8 @@ to the tool folder.
 # Opening an image: what to load
 
 Over a network, **reading the data is what takes the time**, not showing
-it. So when you open an image (*Open…*, or from the command line), a
+it. So when you open an image (*Open…*, by dropping it onto the window,
+or from the command line), a
 dialog first shows what the image holds, read from its description in a
 second or two, and lets you choose what to read.
 
@@ -441,7 +445,8 @@ button is greyed out), of the file's kind: a Fiji TIFF (`.tif`) for
 Fiji and plain TIFFs, an OME-TIFF (`.ome.tif`) for OME-TIFFs and microscope
 files, with the voxel size, frame interval, channel names and colours and
 the crop's record (in Fiji: *Image › Show Info*). Each is checked voxel by
-voxel. **2D images** (one z plane, e.g. a 2D movie) show only the XY view.
+voxel. **2D images** (one z plane, e.g. a 2D movie) show only the XY view,
+without crosshairs.
 
 ### Tile scans (Leica LIF)
 
@@ -524,7 +529,8 @@ lines show where the other views' planes cut it.
   free that too, switch off the 3D view or the channels you don't need
   first. Data needed again are read again from the files.
 - **The panel** (right) has the parts *Image*, *View*, *Channels*, *Levels
-  (histogram)*, *Crop regions*, *Autocropper (experimental)* and *Output*.
+  (histogram)*, *Crop regions*, *Autocropper (experimental)* and
+  *Output*.
   The *Image* part describes the image; for an OME-Zarr image its line
   *Opened* names the part chosen in *What to load* (*the whole image*, or
   the ranges kept), which is not read into memory as a whole: the views
@@ -544,16 +550,17 @@ lines show where the other views' planes cut it.
     panels (left)*, whether Volume Cropper's own helper layers (region
     lines, crosshairs, preview, shading) are listed in napari's layer list
     (by default they are not: it shows your image channels and *crop
-    regions*), and *Show the Ranges part* (see *Crop regions*); and which
-    parts of the panel are open.
+    regions*), and *Show the Ranges part* (see *Crop regions*); *Keep a
+    log file* for problem reports (see *Getting help*); and which parts of
+    the panel are open.
   - **View:** what **opening an image** starts with (see *Opening an
     image*), whether *exact level* is ticked at first, and what the View
     part starts with in a new window (slice planes, blacked-out voxels,
     outlines in 3D, crosshairs, crop regions, × marks, preview, and the
     Levels histogram's source, *log* and *zoom to min–max*).
   - **Autocropper:** what it starts with in a new window (threshold method,
-    *Dim parts too*, margin, *Moving region*, *Outline* and its kind, what
-    a seed finds, *Split*).
+    *Dim parts too*, margin, *Moving region*, *Outline* and its kind,
+    what a seed finds, *Split*).
   - **Crop windows:** what the two crop windows start with (see
     *Cropping*): the output folder, the TIFF resolution and *Compress
     TIFFs (zstd)*.
@@ -563,7 +570,7 @@ lines show where the other views' planes cut it.
   it. Only what you change from the built-in choices is kept, so later
   versions' new defaults reach you where you have not chosen otherwise.
 
-![The Settings dialog: what it holds and where it is kept, then tab *Window*: the memory cache, the choices for all open windows, and the panel's parts.](images/settings.png){width=60%}
+![The Settings dialog: what it holds and where it is kept, then tab *Window*: the memory cache, the choices for all open windows, the log file for problem reports, and the panel's parts.](images/settings.png){width=60%}
 
 ## Seeing the data
 
@@ -814,8 +821,9 @@ on the selected region.
 **Typing the numbers.** To set a region's start and stop exactly, tick
 *Show the Ranges part* in *Settings* (tab *Window*). The part *Ranges
 (start, stop)* then appears under the region list, with number fields for
-the start and stop per axis in µm (time in timepoint numbers, see
-*Time-lapse images*); the *here* buttons take the crosshair position. It is
+the start and stop along z, y and x in µm (a time-lapse's timepoints are
+chosen in the crop window, see *Time-lapse images*); the *here* buttons
+take the crosshair position. It is
 hidden at first, as dragging the edges does the same for most work.
 
 **Undo and redo.** *Undo* and *Redo* (under the region list), or Ctrl+Z
@@ -907,7 +915,10 @@ the columns `name`, `z_start_um`, `z_stop_um`, `y_start_um`, … and
 notebook and the command line, which can keep other channels for each
 region; in the window, the crop window's channels apply to every region of
 a crop. Regions drawn in the window are saved with `all`; a loaded file's
-`channels` are saved back as they were. Leave both cells of an axis empty to
+`channels` are saved back as they were. The same holds for a time-lapse's
+timepoints: the `t` columns and `t_step` (every n-th) are for the notebook
+and the command line; in the window, the crop window's timepoints apply.
+Leave both cells of an axis empty to
 keep the whole axis. Excel's own CSV formats (with semicolons or decimal
 commas) are fine. Polygons are in columns such as `outline_y_x`, as points
 `y x; y x; …` in µm, each polygon with its slice in front (`z=10: …`; a
@@ -938,6 +949,8 @@ A crop window has:
   it is empty, *Crop* asks for one.
 - **Channels:** one tick per channel, all ticked at first. The channels
   ticked are saved for every region of this crop.
+- **Timepoints** (time-lapses only): *First*, *Last* and *Every*, for
+  every region of this crop; see *Time-lapse images*.
 - **Crop regions:** one tick per region, with its size as it will be
   cropped, e.g. "crop01: 64 × 152 × 128 voxels, 5.0 MB" (and its
   timepoints, in a time-lapse). For an OME-Zarr crop the size includes
@@ -1013,7 +1026,7 @@ From an OME-Zarr image it writes
 `<image>_whole_image_level<k>.tif`) and checks it against the image. From
 an image read from a file, the crop is itself the TIFF, at full
 resolution, of the file's kind: `<image>_<region>.tif` or `.ome.tif` (see
-*Other files*). Outlines, the channels ticked and every n-th timepoint
+*Other files*). Outlines, the channels ticked and the timepoints chosen
 apply as for an OME-Zarr crop. Fiji opens it with *File › Open*,
 calibrated: voxel size, z spacing, frame interval, the region's position
 (Fiji's measurements give the same µm coordinates as napari), channel
@@ -1040,16 +1053,30 @@ every timepoint.
 All four views share one time slider. *What to load* can load only some
 timepoints (a range, from and to), which makes opening and moving faster.
 
-- **A range of timepoints:** a crop region covers all timepoints unless
-  you set its *t* fields, in the *Ranges* part (tick *Show the Ranges part*
-  in *Settings*, tab *Window*). They count timepoints 1, 2, 3 … like Fiji's
-  frames, with the time beside them, e.g. "3 (60 min)"; the crop windows
-  list how many timepoints each crop keeps. (napari's own time slider
+**The timepoints a crop keeps** are chosen in the crop window (see
+*Cropping*): its **Timepoints** box, shown for time-lapses, applies to
+every region of the crop, as its channels do. It starts with the
+*Autocropper*'s *First* and *Last* timepoint (all timepoints if you have
+not changed them), every one.
+
+![The crop window for the synthetic time-lapse: the Timepoints box (First and Last with their times, Every, All timepoints, and the line saying what the crop keeps) above the crop regions, whose sizes count the timepoints kept.](images/crop_window_timepoints.png){width=60%}
+
+- **First and Last:** they count timepoints 1, 2, 3 … like Fiji's frames,
+  with the time beside them, e.g. "3 (60 min)". (napari's own time slider
   counts from 0; the status bar counts from 1, as the fields do.)
-- **Every n-th timepoint:** *every n* in the *t* row keeps timepoints
-  first, first + n, … of the range; the crop's frame interval is then n
-  times the image's, so Fiji and napari show the right times. A region's
-  lines (and its 3D frame) fade at timepoints its crop does not keep.
+- **Every:** keeps timepoints first, first + n, … up to the last; the
+  crop's frame interval is then n times the image's, so Fiji and napari
+  show the right times.
+- **All timepoints:** the whole time-lapse again.
+- **The line below** says what the crop keeps, e.g. "58 timepoints: 40 to
+  950 min, every 20 min."; the list of regions counts them in each
+  region's size.
+
+The *Autocropper* has the same fields for the timepoints it **searches**
+(see the next chapter). The two are separate: for example, search every
+10th timepoint (fast), then crop every timepoint, with a region that moves
+with the object between the timepoints searched.
+
 - **A region that stays in place** is the same at every timepoint: step
   through time to check that the object stays inside it.
 - **A region that moves with the object:** made by the *Autocropper* (see
@@ -1061,9 +1088,10 @@ timepoints (a range, from and to), which makes opening and moving faster.
   size at every timepoint, each keeping its centre. It moves in steps of
   one voxel of the coarsest resolution level kept (so that every level
   stays exact), and is a little larger than asked for, so that it still
-  holds the object at every timepoint. Where it reaches outside the image,
-  the crop has 0. *Fix in place* turns it into one region that holds all
-  its places.
+  holds the object at every timepoint. Before the first and after the last
+  timepoint the *Autocropper* searched, it stays where the object was
+  found first or last. Where it reaches outside the image, the crop has 0.
+  *Fix in place* turns it into one region that holds all its places.
 - **Where each timepoint came from:** the crop's position (its
   "translation") is the region's place at its first timepoint; a file
   `<crop>_positions.csv` next to the crop lists every timepoint's (its
@@ -1178,6 +1206,20 @@ neighbours where the object was not found. Untick it for one region that
 stays in place and holds the object at every timepoint (larger if the
 object drifts or grows).
 
+**Timepoints searched** (greyed out unless a time-lapse is open): *First*,
+*Last* and *Every*, as in the crop window (see *Time-lapse images*; *here*
+takes the timepoint shown), set the timepoints that *Fit region to
+object*, *Fit all regions* and *Fit to seeds* search. At first they are
+the timepoints loaded, every one. With every 10th timepoint the search is
+about 10 times faster. A moving region then follows the object from one
+searched timepoint to the next, and between them its place is
+interpolated; with large steps a fast object can be lost (the panel says
+at how many timepoints it was found): search with a smaller *Every* then.
+Seeds at a timepoint outside *First* to *Last* are looked for at the
+nearest one searched. A fit does not change which timepoints a crop keeps:
+choose those in the crop window, which starts with these *First* and
+*Last*, every one.
+
 **Outlines.** With **Outline** ticked, a fitted region also gets the
 object's outline, plus the margin: the voxels outside it are 0 in the
 crop, as with drawn polygons, and it can be edited like those. It replaces
@@ -1199,15 +1241,15 @@ how:
 For a region that stays in place it is the outline over all its
 timepoints. For a **moving region**, every timepoint gets **its own
 outline** (silhouettes), of the object as it is then; at timepoints where
-the object was
-not found, the whole region is kept. The views, the polygon list and the
+the object was not found, and at those not searched (with *Every* above
+1), the whole region is kept. The views, the polygon list and the
 3D view show the outline of the timepoint shown; editing or deleting a
 silhouette there changes that timepoint only. **Outlines for every
 timepoint are slower on large data** (the panel warns): each timepoint's
 outline is made during the search, and the crop shapes every timepoint on
 its own.
 
-![The Autocropper on a synthetic time-lapse: an embryo's trunk and tail that drifts and turns over 12 timepoints, with a gastruloid beside it. The region moves with the embryo and has its own outline at each timepoint, here at the last one (dashed, in XY, YZ and XZ). The panel shows what the fit found, and the region list marks the region as moving.](images/autocropper_moving.jpg)
+![The Autocropper on a synthetic time-lapse: an embryo's trunk and tail that drifts and turns over 12 timepoints, with a gastruloid beside it. The search took every 2nd timepoint (Timepoints searched); the region moves with the embryo and has its own outline at each timepoint searched, here at timepoint 11 (dashed, in XY, YZ and XZ). The panel shows what the fit found, and the region list marks the region as moving.](images/autocropper_moving.jpg)
 
 # Large crops: notebook and command line
 
@@ -1255,6 +1297,7 @@ letters). Outlines in the CSV are applied there too, and so is its
 | *Crop and save as OME-Zarr…* is greyed out | The image was read from a file (TIFF or a microscope file), whose crops are TIFFs: use *Crop and save as TIFF…*. Both buttons are also off while a crop is being written. |
 | "… would be saved under the same file name" | Two crop regions have names that become the same file name (spaces, punctuation and upper/lower case don't count). Rename one of them. |
 | The 3D view stays empty | It shows nothing until *3D view* is ticked and its volume has been read (the *Loading…* box shows while it reads). On a remote desktop, try starting with `VOLUME_CROPPER_GL=egl` (see *Linux*). |
+| The image shows, but *Levels* is greyed out and *New region* does nothing | napari opened the image itself (for example from its *File* menu), so the panel does not know it. Volume Cropper now asks whether to open it: choose *Open the file*. Or open it with *Open…*, or drop it onto the window. (Up to 0.25.0, dropping an image onto the window also did this.) |
 | The window freezes while opening a large image | It is reading data over the network; the window waits meanwhile. Wait, or next time load fewer channels or a smaller region (*What to load*). |
 | "… is not an OME-Zarr image", or "… has OME-Zarr 0.3 metadata" (or older) | The image is not OME-Zarr 0.4, 0.5 or 0.6, or it is still being written. Convert it, for example with eubi-bridge. |
 | "… holds another zip file" | A zip inside a zip: unzip the outer one and open the file inside. |
@@ -1266,7 +1309,9 @@ letters). Outlines in the CSV are applied there too, and so is its
 | Opening is slow | Opening takes about as long as reading what *What to load* estimates. Over Wi-Fi a large image can take minutes; a network cable is usually much faster. Load fewer channels or a smaller region, and keep the 3D view off until you need it. |
 | The views look coarse | They show a coarse level when zoomed out; zoom in, or choose a level under *XY resolution* (the side views follow with *Like XY*). Crops are always full resolution. |
 | XZ and YZ are slow, or read much more than XY | Set *XZ/YZ resolution* to *Like XY* (the View part; for new images in *Settings*, tab *View*). |
-| I cannot find the number fields for a region's start and stop | Tick *Show the Ranges part* in *Settings* (tab *Window*). |
+| I cannot find the number fields for a region's start and stop | Tick *Show the Ranges part* in *Settings* (tab *Window*). A time-lapse's timepoints are chosen in the crop window. |
+| I cannot find where to choose the timepoints | For a crop: in the crop window (*Timepoints*, time-lapses only), for all regions of the crop. For the *Autocropper*'s search: its own *Timepoints searched*. |
+| A moving region does not follow the object at the first or last timepoints | It stays where the object was found first or last outside the timepoints the *Autocropper* searched: widen its *First* and *Last* and fit again. |
 | Objects lie on top of each other in a projection | Project through a *slab around the slice* (and move the slider) or *chosen ranges* instead of the whole depth. |
 | The views are crowded | Untick single regions in the list, or *Show: crosshairs*, *crop regions* or *× marks* (under *View*). |
 | The crop misses part of the object, or keeps too much around it | The shape ends at the outermost polygons: draw polygons at the ends of the object. Where it bends or changes shape, draw more slices, or a polygon in a side view. To keep the object's edge, set a *Margin* of a few voxels. Tick *Shade selected region* to see what will be kept. |
@@ -1292,6 +1337,24 @@ happened, which version you use (the window's title shows it), on which
 operating system, and whether you start it from a shared copy. A
 screenshot of the window and of the terminal window, including its last
 lines, helps most.
+
+**A log file** helps even more. Tick *Keep a log file* in *Settings*
+(tab *Window*), or start the tool with `--log` for one session, then do
+again what went wrong. The log records:
+
+- the versions in use;
+- what the tool did (images opened, crops made);
+- the messages and dialogs it showed;
+- files dropped onto the window, also those napari opened instead;
+- napari's error messages, with the details napari otherwise shows only
+  in its pop-ups;
+- everything printed in the terminal window.
+
+It is kept next to your settings, in `<your home folder>/.volume_cropper/volume_cropper.log`
+(*Show the log's folder* in *Settings* opens that folder). When it grows
+larger than 5 MB, it is renamed to `volume_cropper.previous.log` and a new
+one begins. The log names your files and folders: look through it, and
+remove what you don't want to share, before you attach it to an issue.
 
 # Keys and mouse
 

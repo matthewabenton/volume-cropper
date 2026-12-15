@@ -49,14 +49,14 @@ def pump(s=0.5):
         QApplication.instance().processEvents()
         time.sleep(0.02)
 
-
-# (0.17.0) GUIDE_ONLY=<part of a name>: save only those pictures (the others
-# are still made, so that the window gets to that point, but not saved)
-ONLY = os.environ.get("GUIDE_ONLY", "")
+# (0.17.0) GUIDE_ONLY=<part of a name>[,<another>...] (several since 0.26.0):
+# save only those pictures (the others are still made, so that the window
+# gets to that point, but not saved)
+ONLY = [part for part in os.environ.get("GUIDE_ONLY", "").split(",") if part]
 
 
 def save(pixmap, name, width=1400):
-    if ONLY and ONLY not in name:
+    if ONLY and not any(part in name for part in ONLY):
         print("skipped", name, flush=True)
         return
     if pixmap.width() > width:
@@ -197,6 +197,10 @@ if not HAS_WAND and hasattr(w, "levels"):
             label.setText("Kept in <your home folder>/.volume_cropper/"
                           "settings.json (yours only; never in the tool "
                           "folder).")
+        elif label.text().startswith("The log:"):           # (0.26.0)
+            label.setText("The log: <your home folder>/.volume_cropper/"
+                          "volume_cropper.log. It names your files and "
+                          "folders: look through it before sharing it.")
     # a neutral 4 GB, as in main_window.jpg (napari's default is a quarter
     # of this computer's memory); applied only on OK, and the dialog is
     # cancelled below, so the user's setting stays
@@ -237,7 +241,7 @@ if not HAS_WAND and hasattr(w, "crop_request"):
 # 3. (0.17.0) The Autocropper on a synthetic time-lapse
 # (make_demo_embryo_timelapse: a multicolour embryo trunk that drifts and
 # turns, with a gastruloid beside it; VC_LAPSE_DIR may hold it already):
-# Moving region + Outline, at the last timepoint, with the Autocropper
+# Moving region + Outline, at timepoint 11, with the Autocropper
 # part open.
 if not HAS_WAND and hasattr(w, "object_group"):
     from qtpy.QtWidgets import QScrollArea
@@ -267,10 +271,15 @@ if not HAS_WAND and hasattr(w, "object_group"):
     group.setChecked(True)
     group.margin_spin.setValue(10.0)
     group.outline_check.setChecked(True)
+    # (0.26.0) search every 2nd timepoint (the crop window still starts
+    # with every one: the two are separate)
+    group.timepoints.every_spin.setValue(2)
     group.fit()
     pump(1)
     w._refresh(select=len(w.boxes) - 1)
-    last = lapse.T - 1
+    # (0.26.0) the last timepoint searched with every 2nd (11 of 12),
+    # which has its own outline
+    last = lapse.T - 2
     import numpy as np
     labels = np.load(lapse_dir / f"{lapse.NAME}_truth.npz")["labels"][last]
     z_mid = float(np.argwhere(labels == 1)[:, 0].mean() * lapse.VOXEL[0])
@@ -284,6 +293,16 @@ if not HAS_WAND and hasattr(w, "object_group"):
     pump(1)
     w.path_edit.setText(lapse_path.name)
     save(win.grab(), "autocropper_moving.jpg")
+    # (0.26.0) the crop window of the time-lapse, with its Timepoints box
+    from volume_cropper.crop_window import ZARR, CropWindow
+    window = CropWindow(w, w.crop_request(ZARR), ())
+    window.folder_edit.setText("")                   # no local path
+    window.show()
+    pump(1)
+    save(window.grab(), "crop_window_timepoints.png", width=800)
+    window.reject()
+    window.deleteLater()
+    pump(0.3)
     w.boxes.clear()
     w._refresh()
 

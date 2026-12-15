@@ -231,6 +231,28 @@ def test_search_volume_gives_the_outline_at_a_threshold():
     assert not volume.contours(("y", "x"), "z", (100.0, 100.0), 600.0)
 
 
+def test_outline_of_a_2d_image():
+    """(0.25.1, the user's report of 2026-12-14) A 2D image (one z plane,
+    e.g. a CZI time-lapse) with the panel's threshold outline shown: the
+    XY view gets the outline round the bright square, while the XZ and YZ
+    views, whose slice is one voxel thin, get none. Until 0.25.0 they
+    raised "Input array must be at least 2x2" (scikit-image's
+    find_contours) whenever the cursor moved."""
+    data = np.zeros((1, 40, 40), np.float32)
+    data[0, 10:20, 10:30] = 1000.0               # a bright square
+    volume = ac.SearchVolume(
+        data=data, valid=np.ones(data.shape, bool), level=0,
+        axes=["z", "y", "x"], first={"z": 0.0, "y": 0.0, "x": 0.0},
+        scale={"z": 2.0, "y": 2.0, "x": 2.0})
+    lines = volume.contours(("y", "x"), "z", (0.0, 0.0), 500.0)
+    assert lines                                 # XY: round the square
+    xs = np.concatenate(lines)[:, 1]
+    assert abs(xs.min() - 19.0) < 1.5 and abs(xs.max() - 59.0) < 1.5
+    # XZ (z, x) at y = 30 crosses the square, YZ (y, z) at x = 40 too
+    assert volume.contours(("z", "x"), "y", (30.0, 30.0), 500.0) == []
+    assert volume.contours(("y", "z"), "x", (40.0, 40.0), 500.0) == []
+
+
 def _touching_spheres(shift=(0.0, 0.0, 0.0), tilt=30.0):
     """Two spheres (radius 15 voxels, 1 µm) that overlap: their centres
     26 voxels apart along a line tilted `tilt` degrees from x towards z,

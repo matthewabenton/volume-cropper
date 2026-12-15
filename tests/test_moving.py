@@ -14,12 +14,15 @@ on a synthetic time-lapse (random voxels, so any misplaced read shows):
 - that shifts are rounded to whole voxels of the coarsest kept level;
 - the position metadata, the record, the positions file;
 - that verify_crop passes, and fails for a crop written at a wrong place;
-- every n-th timepoint, the regions file, Save as TIFF, and the refusals.
+- every n-th timepoint, the regions file, Save as TIFF, and the refusals;
+- (0.26.0) the Time-lapse part, and the Autocropper searching only the
+  timepoints a region keeps (Fit, and Fit to seeds with a region selected).
 """
 
 from pathlib import Path
 
 import csv
+import dataclasses
 import tempfile
 
 import numpy as np
@@ -475,6 +478,8 @@ def test_panel_fit_makes_a_moving_region(tool_window, qtbot):
                                         units=("um",) * 3)])
         qtbot.wait(300)
         assert not panel.object_group.moving_check.isEnabled()
+        assert not panel.object_group.timepoints.isEnabled()   # (0.26.0)
+        assert not panel.object_group.timepoints.is_time_lapse()
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()
@@ -892,10 +897,12 @@ def test_seed_followed_past_a_timepoint_without_the_object():
 
 
 def test_autocropper_fit_over_one_timepoint(tool_window, qtbot):
-    """(The 0.17.0 review) With Moving region and Outline ticked, a fit in
-    a region over one timepoint made no outline, and its time range (one
-    timepoint, 20-20 min) was "outside the image" at the next fit. Over
-    one timepoint the fit is a fixed region, with its outline."""
+    """(The 0.17.0 review) With Moving region and Outline ticked, a fit
+    over one timepoint made no outline, and its time range (one timepoint,
+    20-20 min) was "outside the image" at the next fit. Over one timepoint
+    the fit is a fixed region, with its outline. (0.26.0: the timepoint
+    searched is set in the Autocropper's Timepoints box; the region keeps
+    its own time range.)"""
     from napari.layers import Image
 
     from volume_cropper import crop_gui
@@ -913,15 +920,198 @@ def test_autocropper_fit_over_one_timepoint(tool_window, qtbot):
         group.setChecked(True)
         group.moving_check.setChecked(True)
         group.outline_check.setChecked(True)
-        i = panel._new_box({"t": (15.0, 25.0)})      # timepoint 2 (20 min)
+        group.timepoints.set_values(3, 3)            # timepoint 3 (20 min)
+        i = panel._new_box({"t": (15.0, 25.0)})
         for _ in range(2):                           # and again
             panel._refresh(select=i)
             group.fit()
             box = panel.boxes[i]
             assert "fitted, with its outline" in group.info.text(), \
                 group.info.text()
-            assert box.ranges["t"] == (20.0, 20.0) and not box.track
+            assert box.ranges["t"] == (15.0, 25.0) and not box.track
             assert box.outlines and not box.timed_outlines
+    finally:
+        crop_gui.FileLoadDialog.exec = saved
+        viewer.close()
+        qtbot.wait(300)
+
+
+def test_search_every_nth_timepoint():
+    """(0.26.0) find_object with t_step searches every n-th timepoint of
+    the region's t range, from its first; the region's t range runs from
+    the first to the last of those where the blob was found (so it stays
+    on that grid); the description says so. A seed's timepoint counts as
+    the nearest one searched: a seed at timepoint 2 (20 min), searched
+    from timepoint 1 every 2, starts at timepoint 1, where the seed lies
+    inside the blob (at timepoint 3 it would not: nothing would be
+    found)."""
+    from volume_cropper import autocrop as ac
+    image, _, _ = _drifting_blob()               # 6 timepoints, 10 min
+    result = ac.find_object(image, margin=1.0, t_step=2)
+    assert result.times == [0, 2, 4] and result.t_step == 2
+    assert result.ranges["t"] == (0.0, 40.0)
+    assert "of 3 timepoint(s) searched (every 2)" in ac.describe(result,
+                                                                 image)
+    # from timepoint 1 (10 min): 1, 3, 5; the blob is missing at 3
+    result = ac.find_object(image, region={"t": (10.0, 50.0)},
+                            margin=1.0, t_step=2)
+    assert result.times == [1, 3, 5]
+    assert result.found[1] is None and result.n_found == 2
+    assert result.ranges["t"] == (10.0, 50.0)
+    # the blob at timepoint 1: z 4-11, y 12-35, x 22-43 voxels
+    seed = {"t": 20.0, "z": 16.0, "y": 12.0, "x": 15.0}
+    result = ac.find_object(image, region={"t": (10.0, 50.0)},
+                            margin=1.0, t_step=2, seed=seed)
+    assert result.found[0] is not None
+    # all timepoints, as before 0.26.0
+    assert ac.find_object(image, margin=1.0).times == list(range(6))
+
+
+def _open_blob(panel, qtbot):
+    """Open _drifting_blob's time-lapse in the panel (6 timepoints, 10 min
+    apart; the blob is missing at timepoint 4, 30 min)."""
+    from napari.layers import Image
+    _, _, data = _drifting_blob()
+    assert panel.open_layers([Image(
+        data, name="blob", axis_labels=("t", "z", "y", "x"),
+        scale=(10.0, 2.0, 0.5, 0.5), units=("minute", "um", "um", "um"))])
+    qtbot.wait(300)
+
+
+def test_timepoints_in_the_autocropper_and_the_crop_windows(
+        tool_window, qtbot, monkeypatch):
+    """(0.26.0, the user's layout of 2026-12-14) No timepoints per region
+    in the panel. The Autocropper's Timepoints box (greyed out until the
+    group is ticked) sets the timepoints a fit searches: at first those
+    loaded, every one; First 2, Every 2 searches 3 timepoints; a fit
+    leaves the region's own time range as it is. The crop windows have a
+    Timepoints box for every region of the run, starting at the
+    Autocropper's First and Last, every one; it sets each crop's
+    timepoints (a copy: the region itself is unchanged), and the list's
+    sizes follow it."""
+    from volume_cropper import crop_gui
+    from volume_cropper.crop_window import ZARR
+    saved = crop_gui.FileLoadDialog.exec
+    crop_gui.FileLoadDialog.exec = lambda self: 1
+    viewer, panel = tool_window()
+    opened = []
+    try:
+        _open_blob(panel, qtbot)
+        assert "timelapse" not in panel.sections
+        assert "t" not in panel.range_spins
+        group = panel.object_group
+        box_of_times = group.timepoints
+        assert not box_of_times.isEnabled()         # the group is off
+        group.setChecked(True)
+        assert box_of_times.isEnabled()
+        assert box_of_times.values() == (1, 6, 1)
+        assert box_of_times.summary() == \
+            "6 timepoints: 0 to 50 min, every 10 min."
+        box_of_times.first_spin.setValue(2)
+        box_of_times.every_spin.setValue(2)
+        assert box_of_times.summary() == \
+            "3 timepoints: 10 to 50 min, every 20 min."
+        assert box_of_times.time_range() == (10.0, 50.0)
+
+        i = panel._new_box({"y": (0.0, 24.0), "x": (0.0, 60.0)})
+        panel._refresh(select=i)
+        box = panel.boxes[i]
+        own_times = box.ranges["t"]
+        group.margin_spin.setValue(1.0)
+        group.fit()                       # timepoints 2, 4, 6 (10-50 min)
+        assert "of 3 timepoint(s) searched (every 2)" in group.info.text(), \
+            group.info.text()
+        assert sorted(box.track) == [10.0, 50.0], box.track  # not at 30
+        assert box.ranges["t"] == own_times and box.t_step == 1
+
+        request = panel.crop_request(ZARR, regions=[i])
+        assert request.timepoints == (2, 6, 1)     # the Autocropper's, every 1
+        (item,) = panel.crop_items(request)
+        assert item.voxels.endswith(", 5 timepoints"), item.voxels
+        assert item.box.ranges["t"] == (10.0, 50.0) and item.box.t_step == 1
+        assert box.ranges["t"] == own_times         # the region: unchanged
+        (item,) = panel.crop_items(dataclasses.replace(
+            request, timepoints=(1, 6, 3)))
+        assert item.voxels.endswith(", 2 timepoints"), item.voxels
+
+        monkeypatch.setattr(crop_gui.CropWindow, "exec",
+                            lambda self: opened.append(self) or 0)
+        panel._open_crop_window(ZARR)
+        window = opened[-1]
+        assert window.timepoints is not None
+        assert window.timepoints.values() == (2, 6, 1)
+        assert window.timepoints.summary() == \
+            "5 timepoints: 10 to 50 min, every 10 min."
+        assert ", 5 timepoints" in window.region_list.item(0).text()
+        window.timepoints.every_spin.setValue(2)
+        assert window.request().timepoints == (2, 6, 2)
+        assert ", 3 timepoints" in window.region_list.item(0).text(), \
+            window.region_list.item(0).text()
+
+        box_of_times.all_timepoints()
+        assert box_of_times.values() == (1, 6, 1)
+        group.fit()                       # every timepoint, 1-6
+        assert "of 6 timepoint(s), at level" in group.info.text(), \
+            group.info.text()
+        assert len(box.track) == 5                       # missing at 30
+    finally:
+        for window in opened:
+            window.reject()
+        opened.clear()
+        crop_gui.FileLoadDialog.exec = saved
+        viewer.close()
+        qtbot.wait(300)
+
+
+def test_fit_to_seeds_searches_the_autocroppers_timepoints(tool_window,
+                                                           qtbot):
+    """(0.26.0, the user's report and layout of 2026-12-14) Fit to seeds
+    searches the timepoints of the Autocropper's Timepoints box, whether a
+    region is selected or not; the new regions keep the loaded time range
+    (the crop windows choose what a crop keeps). A seed outside First to
+    Last gets a note."""
+    from volume_cropper import crop_gui
+    saved = crop_gui.FileLoadDialog.exec
+    crop_gui.FileLoadDialog.exec = lambda self: 1
+    viewer, panel = tool_window()
+    try:
+        _open_blob(panel, qtbot)
+        group = panel.object_group
+        group.setChecked(True)
+        group.margin_spin.setValue(1.0)
+        group.timepoints.set_values(2, 6, 2)        # timepoints 2, 4, 6
+        loaded = panel.ortho.extent("t")
+        seed = {"t": 10.0, "z": 16.0, "y": 12.0, "x": 16.0}   # timepoint 2
+        group._seed_clicked(dict(seed), "XY")
+        group.fit_to_seeds()
+        text = group.info.text()
+        # 3 searched; the blob moves further than its size between them
+        # (and is missing at 4), so the seed loses it after timepoint 2
+        assert "of 3 timepoints)" in text, text
+        (made,) = panel.boxes
+        assert made.t_step == 1 and made.ranges["t"] == loaded
+
+        group.undo()
+        i = panel._new_box({"y": (0.0, 24.0), "x": (0.0, 60.0)})
+        panel._refresh(select=i)                    # selected: no matter
+        group.fit_to_seeds()
+        assert "of 3 timepoints)" in group.info.text(), group.info.text()
+
+        group.undo()
+        group._seed_clicked(dict(seed), "XY")     # removes the seed
+        group._seed_clicked({"t": 0.0, "z": 16.0, "y": 12.0, "x": 12.0},
+                            "XY")                 # timepoint 1
+        group.fit_to_seeds()
+        assert ("Seed 1 is at timepoint 1, outside the timepoints searched "
+                "(2 to 6): looked for at the nearest of them."
+                in group.info.text()), group.info.text()
+
+        group.undo()
+        group.timepoints.all_timepoints()
+        group.fit_to_seeds()
+        text = group.info.text()
+        assert "outside" not in text, text
+        assert "of 6 timepoints)" in text, text       # missing at 4
     finally:
         crop_gui.FileLoadDialog.exec = saved
         viewer.close()

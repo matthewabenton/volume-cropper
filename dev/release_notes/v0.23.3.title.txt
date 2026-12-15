@@ -1,0 +1,1 @@
+Volume Cropper 0.23.3 (beta): drawing on BARD without a graphics card

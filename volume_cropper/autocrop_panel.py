@@ -3,12 +3,16 @@ crop region to the bright object in the image, with autocrop.find_object.
 
 It is a checkable group, off at first (its controls are greyed out until
 it is ticked). "Fit region to object":
-- with a crop region selected: searches all of that region (its t range
-  too, also where it reaches beyond the part loaded for the views: the
-  search reads the image itself) and shrinks the region to the object,
-  plus the margin; "Undo fit" gives the region its earlier ranges back;
+- with a crop region selected: searches all of that region (also where it
+  reaches beyond the part loaded for the views: the search reads the
+  image itself) and shrinks the region to the object, plus the margin;
+  "Undo fit" gives the region its earlier ranges back;
 - with no region selected: searches the loaded part of the image and adds
   a new region "object01" (02 ...) around the object.
+(0.26.0, the user's layout of 2026-12-14) In a time-lapse, all three fits
+search the timepoints set in the group's Timepoints box (First, Last,
+Every; timepoints.TimepointsBox); a fit leaves a region's own time range
+as it is (the crop windows choose the timepoints a crop keeps).
 "Dim parts too" (on at first) grows the object down to just above the
 background (autocrop's `grow`); off for objects that touch other bright
 structures.
@@ -45,6 +49,7 @@ from qtpy.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
 
 from volume_cropper import autocrop as ac
 from volume_cropper import levels as lv
+from volume_cropper import timepoints as tp
 from volume_cropper import ortho_views as ov
 from volume_cropper import core as vc
 # (0.23.0) plain-text labels and message boxes (see qt_text)
@@ -161,6 +166,14 @@ class ObjectFinder(QGroupBox):
         row.addWidget(self.margin_spin)
         row.addStretch()
         layout.addLayout(row)
+        # (0.26.0, the user's layout) the timepoints the fits search:
+        # greyed out unless a time-lapse is open
+        self.timepoints_group = QGroupBox("Timepoints searched")
+        inner = QVBoxLayout(self.timepoints_group)
+        self.timepoints = tp.TimepointsBox("searched",
+                                           here=self._timepoint_shown)
+        inner.addWidget(self.timepoints)
+        layout.addWidget(self.timepoints_group)
         self.moving_check = QCheckBox("Moving region (follows the object)")
         self.moving_check.setChecked(True)
         self.moving_check.setToolTip(
@@ -366,6 +379,13 @@ class ObjectFinder(QGroupBox):
         if image is not None:
             unit = vc.short_unit(image.unit(ac.spatial_axes(image)[-1]))
             self.margin_spin.setSuffix(f" {'µm' if unit == 'um' else unit}")
+        # (0.26.0) the timepoints searched: those loaded, every one
+        axis = self.panel._time_axis()
+        if image is not None and axis is not None:
+            loaded = tp.numbers(image, axis, *self.panel.ortho.extent(axis))
+            self.timepoints.set_image(image, axis, (*loaded, 1))
+        else:
+            self.timepoints.set_image(image, None)
         self._undo = None
         self.undo_button.setEnabled(False)
         self.seed_button.setChecked(False)
@@ -414,6 +434,8 @@ class ObjectFinder(QGroupBox):
         Outline are both on (outlines per timepoint)."""
         on = self.isChecked()
         self.moving_check.setEnabled(on and self._time_lapse())
+        self.timepoints.set_usable(on)                          # (0.26.0)
+        self.timepoints_group.setEnabled(on and self._time_lapse())
         self.outline_check.setEnabled(on)
         self.outline_kind_combo.setEnabled(on and self.outline_check.isChecked())
         self.timed_note.setVisible(on and self._timed())
@@ -983,10 +1005,15 @@ class ObjectFinder(QGroupBox):
         track = {}
         if self._moving_in(region):
             ranges, track = ac.moving_region(image, result, within=region)
-        if track:
-            box.ranges.update(ranges)
         else:
-            box.ranges.update(_within(result.ranges, region))
+            ranges = _within(result.ranges, region)
+        # (0.26.0, the user's layout) a fit leaves the region's own time
+        # range as it is: the crop windows choose the timepoints a crop
+        # keeps (a moving region stays where its object was found first or
+        # last outside the timepoints searched)
+        t_name = self.panel._time_axis()
+        box.ranges.update({axis: value for axis, value in ranges.items()
+                           if axis != t_name})
         box.track = track
         box.timed_outlines = {}
         note = (" (reaches the region's edge: may be cut)"
@@ -1064,8 +1091,9 @@ class ObjectFinder(QGroupBox):
                     self.info.setText(f"Region {selected.name} lies outside "
                                       "the image; nothing was changed.")
                     return
+            step = self._use_timepoints(region)          # (0.26.0)
             try:
-                result = self._search(image, region)
+                result = self._search(image, region, t_step=step)
             except ac.SearchCancelled:
                 self.info.setText("Search cancelled.")
                 return
@@ -1118,11 +1146,13 @@ class ObjectFinder(QGroupBox):
                 if region is None:
                     lines.append(f"{box.name}: outside the image, unchanged.")
                     continue
+                step = self._use_timepoints(region)      # (0.26.0)
                 try:
                     result = self._search(
                         image, region, f"Region {box.name} ({n} of "
                                        f"{len(boxes)}): ",
-                        dialog=dialog, part=(n - 1, len(boxes)))
+                        dialog=dialog, part=(n - 1, len(boxes)),
+                        t_step=step)
                 except ac.SearchCancelled:
                     lines.append("Cancelled; the regions fitted so far keep "
                                  "their fit.")
@@ -1165,6 +1195,9 @@ class ObjectFinder(QGroupBox):
                       for axis in image.range_axes}
             undo, lines = [], []
             seeds = list(self.seeds)
+            # (0.26.0) the timepoints of the Timepoints box
+            step = self._use_timepoints(region)
+            self._seeds_outside(seeds, lines)
             # 1. search for each seed's object (most of the time: the bar
             # goes to 95 % over the searches, the rest for the regions)
             results = {}                     # seed number: result
@@ -1173,7 +1206,7 @@ class ObjectFinder(QGroupBox):
                     result = self._search(
                         image, region, f"Seed {n} of {len(seeds)}: ",
                         seed=seed, dialog=dialog,
-                        part=(n - 1, len(seeds) / 0.95))
+                        part=(n - 1, len(seeds) / 0.95), t_step=step)
                 except ac.SearchCancelled:
                     lines.append("Cancelled; regions are made for the seeds "
                                  "searched so far.")
@@ -1422,13 +1455,55 @@ class ObjectFinder(QGroupBox):
             f"{text} ({time.time() - dialog.vc_started:.0f} s)"))
         QApplication.processEvents()
 
+    def _timepoint_shown(self) -> int:
+        """(0.26.0) The number of the timepoint the views show (1 = the
+        first), for the Timepoints box's "here" buttons."""
+        panel = self.panel
+        axis = panel._time_axis()
+        if panel.image is None or axis is None \
+                or axis not in panel.ortho.cursor:
+            return 1
+        time = panel.ortho.cursor[axis]
+        return tp.numbers(panel.image, axis, time, time)[0]
+
+    def _use_timepoints(self, region: dict) -> int:
+        """(0.26.0, the user's layout) A search of a time-lapse runs over
+        the timepoints of the Timepoints box: sets region's time range to
+        its First to Last (times) and returns its Every (1 without a
+        time-lapse)."""
+        axis = self.panel._time_axis()
+        if axis is None or not self.timepoints.is_time_lapse():
+            return 1
+        region[axis] = self.timepoints.time_range()
+        return self.timepoints.values()[2]
+
+    def _seeds_outside(self, seeds: list, lines: list):
+        """(0.26.0) A note for each seed at a timepoint outside First to
+        Last: it is looked for at the nearest timepoint searched (as
+        autocrop.find_object does)."""
+        panel = self.panel
+        axis = panel._time_axis()
+        if axis is None or not self.timepoints.is_time_lapse():
+            return
+        first, last, _ = self.timepoints.values()
+        for n, seed in enumerate(seeds, start=1):
+            value = seed.get(axis)
+            if value is None:
+                continue
+            at = tp.numbers(panel.image, axis, value, value)[0]
+            if not first <= at <= last:
+                lines.append(f"Seed {n} is at timepoint {at}, outside the "
+                             f"timepoints searched ({first} to {last}): "
+                             "looked for at the nearest of them.")
+
     def _search(self, image, region, prefix: str = "", seed=None,
                 dialog: QProgressDialog | None = None,
-                part: tuple = (0, 1)):
+                part: tuple = (0, 1), t_step: int = 1):
         """autocrop.find_object with a progress window (Cancel stops it):
         its own, or `dialog` shared by several searches, of which this one
         is part (index, count). The bar moves per timepoint and, within a
-        timepoint, per threshold tried (with a seed: the slow part)."""
+        timepoint, per threshold tried (with a seed: the slow part).
+        t_step (0.26.0): search every n-th timepoint (_use_timepoints)."""
         own = dialog is None
         if own:
             dialog = self._progress_dialog()
@@ -1455,7 +1530,8 @@ class ObjectFinder(QGroupBox):
                     and not self._moving_in(region)),
                 timed_silhouettes=(self._moving_in(region)
                                    and self.outline_check.isChecked()),
-                progress=progress, cancel=dialog.wasCanceled)
+                progress=progress, cancel=dialog.wasCanceled,
+                t_step=t_step)
         finally:
             if own:
                 dialog.close()

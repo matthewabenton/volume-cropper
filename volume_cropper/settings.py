@@ -31,12 +31,14 @@ What is kept (the user's choice, 2026-11-08):
                     you draw on are listed)
 - show_ranges:      (0.24.0, the user's wish) the Ranges part (typed start
                     and stop values) shown in the panel; off at first
+- log_file:         (0.26.0, the user's wish) keep a log file for problem
+                    reports (log_file.py); off at first
 - sections:         which parts of the panel are open
 - autocropper:      (0.18.0, the user's wish) the Autocropper's options a
                     new window starts with: threshold method, Dim parts
                     too, margin (µm), Moving region, Outline and its kind,
                     what a seed finds, Split an object between its seeds
-- view:             (0.18.0) the View part's: slice planes, blacked-out
+- view:            (0.18.0) the View part's: slice planes, blacked-out
                     voxels (3D), outlines in 3D and their opacity,
                     crosshairs, crop regions, × marks (0.20.0), preview
                     crop, and the Levels histogram's source and log
@@ -70,6 +72,7 @@ DEFAULTS = {
     "napari_layer_panels": False,
     "show_tool_layers": False,
     "show_ranges": False,                # (0.24.0)
+    "log_file": False,                   # (0.26.0)
     # (0.18.0) the Autocropper's options a new window starts with
     "autocropper": {"method": "otsu", "grow": True, "margin": 10.0,
                     "moving": True, "outline": False,
@@ -91,8 +94,8 @@ DEFAULTS = {
     # open (True) or closed parts of the panel
     "sections": {"image": True, "view": True, "channels": True,
                  "levels": True,
-                 "regions": True, "ranges": False, "find": False,
-                 "output": True},
+                 "regions": True, "ranges": False,
+                 "find": False, "output": True},
 }
 
 SECTION_NAMES = {"image": "Image", "view": "View", "channels": "Channels",

@@ -1,6 +1,6 @@
 ---
-title: "Volume Cropper 0.24.1"
-subtitle: "What has not been tested yet (9 December 2026)"
+title: "Volume Cropper 0.26.0"
+subtitle: "What has not been tested yet (15 December 2026)"
 lang: en
 ---
 
@@ -27,8 +27,8 @@ issue on the tool's GitHub page), also when it worked.
 - **The memory line (0.25.0):** measured on Windows only. On Linux
   (e.g. remote desktops) and a Mac, *Memory used* is the program's
   resident memory, as `top` shows it; not yet compared there.
-- **Python 3.12 and 3.13** (the environment installs 3.14): all 330
-  automatic tests of 0.25.0 passed under both (10 December 2026), with
+- **Python 3.12 and 3.13** (the environment installs 3.14): all 339
+  automatic tests of 0.26.0 passed under both (15 December 2026), with
   the same package versions, on Windows only. The window was tried
   briefly under both with 0.23.6, not yet with 0.24.0 or later.
 
@@ -109,12 +109,24 @@ issue on the tool's GitHub page), also when it worked.
   large data is not known yet.
 - **A moving region with every n-th timepoint, as a TIFF crop, in the
   notebook and on the command line:** tested by the automatic tests only.
+- **Timepoints in the Autocropper and the crop windows (0.26.0):** tried
+  on synthetic time-lapses only (automatic tests and a scripted run of the
+  window), not yet on real ones. How often a moving object is lost when
+  only every n-th timepoint is searched depends on how far it moves
+  between them: not measured yet.
+- **Dropping an image onto the window, and the log file (0.26.0):** an
+  image dragged from File Explorer onto the empty window opened in the
+  tool, and the log recorded each step (tried by Matthew Benton on
+  Windows, 15 December 2026). Dropping onto a window that already shows
+  an image was tested by the automatic tests only (drops sent to the
+  window as Qt events). Not yet dragged from Finder or a Linux file
+  manager, and the log not yet tried on a Mac or Linux.
 
 # The window of 0.24.0
 
 The new crop windows, dragging a region's edges in 2D, the side views'
-own resolution, the status bar and Settings in tabs were tried by the
-maintainer on Windows, and by the automatic tests and scripted runs of
+own resolution, the status bar and Settings in tabs were tried by
+Matthew Benton on Windows, and by the automatic tests and scripted runs of
 the real window on synthetic images (4 December 2026). Not yet:
 
 - on a Mac or on BARD, and with a touchpad;
@@ -179,16 +191,16 @@ the real window on synthetic images (4 December 2026). Not yet:
 
 # What has been tested
 
-Tested by people (reported by the maintainer, 27 November 2026): the
+Tested by people (reported by Matthew Benton, 27 November 2026): the
 tool on a real Mac and on BARD (EMBL's remote desktop) with a graphics
 card, and on Windows by two people; zipped OME-Zarr (`.zip`); Fiji
 opening the TIFF crops; the Autocropper, including splitting touching
 objects between seeds.
 
 BARD without a graphics card: up to 0.23.2 the window crashed as soon
-as it drew (found by the maintainer on 27 November 2026). With 0.23.3's
+as it drew (found by Matthew Benton on 27 November 2026). With 0.23.3's
 fix, napari drew a synthetic volume and points there in 2D and 3D
-(`dev/bard_gl_test.sh`, run by the maintainer), and the window,
+(`dev/bard_gl_test.sh`, run by Matthew Benton), and the window,
 started on the demo image, ran without any error (30 November 2026).
 
 Used on real data: OME-Zarr 0.5 lightsheet images of fixed samples (opening,

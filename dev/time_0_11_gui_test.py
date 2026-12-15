@@ -11,6 +11,9 @@ not keep and the crop preview is all black there; the What-to-load dialog
 counts timepoints from 1; the crop keeps exactly the chosen timepoints
 with n times the frame interval and passes its check. Saves
 time_window.png.
+
+(0.26.0: the panel no longer has timepoint fields per region, so this
+script no longer runs; see timelapse_0_26_gui_test.py.)
 """
 import faulthandler
 import os

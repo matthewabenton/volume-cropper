@@ -1,4 +1,8 @@
-"""How the GUI handles a time-lapse (t, c, z, y, x) image (scratchpad only)."""
+"""How the GUI handles a time-lapse (t, c, z, y, x) image (scratchpad only).
+
+(0.26.0: the panel no longer has timepoint fields per region, so this
+script no longer runs; see timelapse_0_26_gui_test.py.)
+"""
 import sys
 import tempfile
 import time

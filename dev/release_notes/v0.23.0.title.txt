@@ -1,0 +1,1 @@
+Volume Cropper 0.23.0 (beta): safer with files from elsewhere

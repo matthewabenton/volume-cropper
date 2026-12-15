@@ -1,0 +1,1 @@
+Volume Cropper 0.24.1 (beta): fixes

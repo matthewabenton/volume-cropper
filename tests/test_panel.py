@@ -19,7 +19,9 @@ that:
   only the edges dragged; a projection waits until a depth is chosen;
   napari's unused shape tools do nothing on the "crop regions" layers;
   the status bar shows the tool's keys at its right, always, and the
-  position under the mouse in XZ and YZ too.
+  position under the mouse in XZ and YZ too;
+- (0.26.0) a 2D image (one z plane) shows no crosshairs, and its
+  "crosshairs" tick box is greyed out.
 """
 
 from pathlib import Path
@@ -307,6 +309,48 @@ def test_stacks_of_three_or_four_planes_open(tool_window, qtbot):
                 for name in ("XY", "XZ", "YZ"):
                     layer = panel.ortho.views[name].channel_layers[0]
                     assert layer.ndim == 3 and not layer.rgb, (planes, name)
+        finally:
+            viewer.close()
+            qtbot.wait(300)
+
+
+def test_no_crosshairs_on_a_2d_image(tool_window, qtbot):
+    """(0.26.0, the user's wish of 2026-12-14) A 2D image (one z plane)
+    shows only the XY view, so its crosshair lines would mark nothing: they
+    are hidden and the "crosshairs" tick box is greyed out (still ticked).
+    The next 3D image shows them again, and the tick box works again."""
+    import tifffile
+
+    from volume_cropper import file_images as fi
+    with tempfile.TemporaryDirectory() as tmp:
+        viewer, panel = tool_window()
+        try:
+            flat = Path(tmp) / "flat.tif"
+            tifffile.imwrite(flat, np.zeros((40, 40), np.uint16),
+                             photometric="minisblack")
+            panel.open_image(flat, file_choice=fi.FileChoice())
+            qtbot.wait(300)
+            assert panel.image is not None and panel.ortho.flat
+            crosshair = panel.ortho.views["XY"].crosshair
+            assert not crosshair.visible
+            assert not panel.crosshairs_check.isEnabled()
+            assert panel.crosshairs_check.isChecked()
+            assert "2D image" in panel.crosshairs_check.toolTip()
+            panel.ortho.set_crosshairs(True)     # as the tick box would
+            assert not crosshair.visible
+
+            stack = Path(tmp) / "stack.tif"
+            tifffile.imwrite(stack, np.zeros((5, 40, 40), np.uint16),
+                             photometric="minisblack")
+            panel.open_image(stack, file_choice=fi.FileChoice())
+            qtbot.wait(300)
+            assert not panel.ortho.flat
+            assert panel.crosshairs_check.isEnabled()
+            assert "2D image" not in panel.crosshairs_check.toolTip()
+            for name in ("XY", "XZ", "YZ"):
+                assert panel.ortho.views[name].crosshair.visible, name
+            panel.crosshairs_check.setChecked(False)
+            assert not panel.ortho.views["XY"].crosshair.visible
         finally:
             viewer.close()
             qtbot.wait(300)

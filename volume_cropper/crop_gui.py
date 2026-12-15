@@ -60,8 +60,8 @@ import napari
 import numpy as np
 from napari.qt.threading import thread_worker
 from qtpy.QtCore import (QEvent, QEventLoop, QItemSelectionModel, QObject, Qt,
-                         QTimer, Signal)
-from qtpy.QtGui import QColor, QKeySequence, QShortcut
+                         QTimer, QUrl, Signal)
+from qtpy.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from qtpy.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox,
     QColorDialog, QComboBox,
@@ -74,6 +74,7 @@ from qtpy.QtWidgets import (
 
 from volume_cropper import box_handles
 from volume_cropper import file_images as fi
+from volume_cropper import log_file                  # (0.26.0)
 from volume_cropper import ortho_views as ov
 from volume_cropper import settings
 from volume_cropper import core as vc
@@ -88,6 +89,7 @@ from volume_cropper.crop_window import (TIFF, WHOLE, ZARR, CropItem,
 from volume_cropper.levels_panel import LevelsPanel
 from volume_cropper.load_dialog import FileLoadDialog, LoadChoice, LoadDialog
 from volume_cropper.memory_bar import MemoryBar      # (0.25.0)
+from volume_cropper import timepoints as tp          # (0.26.0)
 
 try:                       # to show how much opening read (napari needs it)
     import psutil
@@ -261,8 +263,7 @@ class CropWidget(QWidget):
         # A region made by "New region" and its ranges then: removed again on
         # "Finish region" if nothing was drawn into it.
         self._fresh: tuple | None = None
-        self.range_spins: dict = {}
-        self.t_step_spin = None         # "every n-th timepoint" (time-lapse)
+        self.range_spins: dict = {}     # z, y, x (0.26.0: no t)
         # (0.24.0) the crop windows' output folder: the one last used in
         # this window ("" until then: Settings, Crop windows tab)
         self.output_folder = ""
@@ -280,6 +281,10 @@ class CropWidget(QWidget):
         # napari layers the open image was read from (0.13.0, the plugin):
         # "What to load…" reads them again
         self._layer_reader = None
+        # (0.26.0) image layers napari just opened itself, to be offered to
+        # the panel together (_napari_layer_added)
+        self._napari_layers: list = []
+        self._drop_opener = None  # (0.26.0) see watch_drops
         self._busy = False        # a crop is running
         # (0.18.0) undo / redo of the regions' changes (_record_regions):
         # snapshots (text to compare, the regions, the selected one)
@@ -324,6 +329,10 @@ class CropWidget(QWidget):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         self._settings = settings.load()
+        # (0.26.0, the user's wish) the log file, if kept (Settings)
+        if self._settings["log_file"]:
+            log_file.start()
+        log_file.window_ready()
         self.sections: dict = {}
         row = QHBoxLayout()
         row.addStretch()
@@ -706,6 +715,11 @@ class CropWidget(QWidget):
         inner.addLayout(row)
         layout.addWidget(group)
 
+        # (0.26.0, the user's layout of 2026-12-14) no timepoints per region
+        # in the window any more (until 0.25 a row of Ranges): the
+        # Autocropper has the timepoints it searches, the crop windows those
+        # a run keeps (timepoints.TimepointsBox)
+
         # (0.14.0, experimental) fit a region to one bright object
         group = self._section("find", "Autocropper (experimental)")
         QVBoxLayout(group.body).addWidget(self._build_object_finder())
@@ -777,7 +791,14 @@ class CropWidget(QWidget):
         # event loop of its own, in which the dialog may be deleted
         values = dialog.values()
         cache = dialog.cache_spin.value()
+        log_was = settings.load()["log_file"]
         problem = settings.save(values)
+        if values["log_file"] != log_was:          # (0.26.0)
+            if values["log_file"]:
+                log_file.start()
+                log_file.window_ready()
+            else:
+                log_file.stop()
         if problem:
             QMessageBox.warning(self, "Settings", problem)
         # napari's memory cache: compared with napari's own setting (another
@@ -891,17 +912,14 @@ class CropWidget(QWidget):
     def _build_range_controls(self):
         _clear_layout(self.range_grid)
         self.range_spins = {}
-        self.t_step_spin = None             # "every n-th" (time-lapse only)
         self.range_grid.addWidget(QLabel("start"), 0, 1)
         self.range_grid.addWidget(QLabel("stop"), 0, 3)
         # A 2D image (0.12.0) has one z plane: no z row (always all of it).
         flat_z = (self.ortho.view_for(("y", "x")).order[-3]
                   if self.ortho.flat else None)
         for row, axis in enumerate(self.image.range_axes, start=1):
-            if self._is_time(axis):
-                self._build_time_row(row, axis)
-                continue
-            if axis == flat_z:
+            # (0.26.0) no timepoints here: see timepoints.py
+            if self._is_time(axis) or axis == flat_z:
                 continue
             low, high = self.image.extent(axis)
             unit = display_unit(self.image.unit(axis))
@@ -929,80 +947,28 @@ class CropWidget(QWidget):
                 self.range_grid.addWidget(here, row, column + 1)
             self.range_spins[axis] = spins
 
-    def _build_time_row(self, row: int, axis: str):
-        """The t row (0.11.0): timepoint numbers 1, 2, 3 ... (like Fiji's
-        frames), each with its time beside it, and "every n-th". The
-        region itself keeps times (frame centres), as the boxes file."""
-        _, _, n = self._t_frames(axis)
-        self.range_grid.addWidget(QLabel(f"{axis} (timepoint)"), row, 0)
-        spins = []
-        for which, column in ((0, 1), (1, 3)):
-            spin = QSpinBox()
-            spin.setRange(1, n)
-            spin.setKeyboardTracking(False)      # update when typing ends
-            spin.setToolTip(
-                f"The {('first', 'last')[which]} timepoint of the region "
-                "(1 = the image's first, as Fiji's frames), with its time.")
-            spin.valueChanged.connect(self._on_spin_changed)
-            self.range_grid.addWidget(spin, row, column)
-            spins.append(spin)
-            here = _button("here", lambda _=False, a=axis, w=which:
-                           self._set_from_cursor(a, w))
-            here.setToolTip(f"Set the {('first', 'last')[which]} timepoint "
-                            "to the one shown")
-            here.setMaximumWidth(48)
-            self.range_grid.addWidget(here, row, column + 1)
-        self.range_spins[axis] = spins
-        self.t_step_spin = QSpinBox()
-        self.t_step_spin.setRange(1, max(n, 1))
-        self.t_step_spin.setPrefix("every ")
-        self.t_step_spin.setKeyboardTracking(False)
-        self.t_step_spin.setToolTip(
-            "Keep every n-th timepoint of the region, starting with its "
-            "first (1 = all). The crop's frame interval is then n times the "
-            "image's.")
-        self.t_step_spin.valueChanged.connect(self._on_t_step_changed)
-        self.range_grid.addWidget(self.t_step_spin, row, 5)
-        self._show_t_times()
+    # (0.26.0) the time axis: see timepoints.py (shared with the
+    # Autocropper and the crop windows)
 
     def _t_frames(self, axis: str) -> tuple[float, float, int]:
         """The time axis at level 0: (time of the first timepoint, interval
         between timepoints, number of timepoints)."""
-        i = self.image.axis_names.index(axis)
-        level0 = self.image.levels[0]
-        return (level0.translation[i], level0.scale[i],
-                level0.array.shape[i])
+        return tp.frames(self.image, axis)
 
     def _t_time(self, axis: str, number: int) -> float:
         """The time of timepoint `number` (1 = the first)."""
-        first, interval, _ = self._t_frames(axis)
-        return first + (number - 1) * interval
+        return tp.time_of(self.image, axis, number)
 
     def _t_numbers(self, axis: str, low: float, high: float) -> tuple:
-        """The first and last timepoint (1 = the first) of a time range: all
-        timepoints it touches, as the crop counts them."""
-        first, interval, n = self._t_frames(axis)
-        start, end = vc.physical_to_index_range(min(low, high),
-                                                max(low, high), interval,
-                                                first)
-        start, end = min(max(start, 0), n - 1), min(max(end, 1), n)
-        return start + 1, max(end, start + 1)
+        """The first and last timepoint (1 = the first) of a time range."""
+        return tp.numbers(self.image, axis, low, high)
 
-    def _show_t_times(self):
-        """Beside each timepoint number: its time, e.g. "3 (60 min)"."""
-        for axis, spins in self.range_spins.items():
-            if self._is_time(axis):
-                unit = display_unit(self.image.unit(axis))
-                for spin in spins:
-                    spin.setSuffix(f"  ({self._t_time(axis, spin.value()):g}"
-                                   f" {unit})".replace(" )", ")"))
-
-    def _on_t_step_changed(self, value: int):
-        i = self._selected()
-        if i < 0:
-            return
-        self.boxes[i].t_step = int(value)
-        self._refresh(select=i)
+    def _time_axis(self) -> str | None:
+        """The name of the image's time axis among its ranges, or None."""
+        if self.image is None:
+            return None
+        return next((axis for axis in self.image.range_axes
+                     if self._is_time(axis)), None)
 
     def _build_projection_options(self) -> QWidget:
         """The settings of "slab around the slice" (a thickness) and "chosen
@@ -1476,7 +1442,8 @@ class CropWidget(QWidget):
             return
         self._open_reader(reader, choice, ask, keep_boxes)
 
-    def open_layers(self, layers, keep: bool = False) -> bool:
+    def open_layers(self, layers, keep: bool = False,
+                    intro: str = "") -> bool:
         """Open napari image layers (0.13.0, the plugin): one layer, or
         several of the same size as the channels of one image, read into
         memory like a file ("What to load" first). Their data can come
@@ -1486,6 +1453,9 @@ class CropWidget(QWidget):
 
         keep: hold the layers (see fi.LayerReader). Returns True if an
         image was opened.
+        intro: (0.26.0) a first paragraph for the question (why it is
+        asked); with it, layers from no file the tool can open are also
+        asked about first, instead of being used at once.
         """
         if self._crop_running():
             return False
@@ -1505,7 +1475,8 @@ class CropWidget(QWidget):
                    "file's own calibration; crops are TIFFs.")
             answer = _choose(
                 self, "Open the file itself?",
-                f"The layers come from {source.name}, which Volume Cropper "
+                (f"{intro}\n\n" if intro else "")
+                + f"The layers come from {source.name}, which Volume Cropper "
                 f"can open itself. {how}\n\nOr use the layers as they are "
                 "in napari (copied into memory; crops are OME-TIFFs).",
                 ["Open the file", "Use the layers"])
@@ -1515,6 +1486,13 @@ class CropWidget(QWidget):
                 before = self.image
                 self.open_image(source, ask=True)
                 return self.image is not None and self.image is not before
+        elif intro:
+            answer = _choose(
+                self, "Use the layers?",
+                f"{intro}\n\nUse the layers in Volume Cropper (copied into "
+                "memory; crops are OME-TIFFs)?", ["Use the layers"])
+            if answer is None:
+                return False
         try:
             reader = fi.LayerReader(layers, keep=keep)
         except Exception as err:
@@ -1523,6 +1501,65 @@ class CropWidget(QWidget):
             return False
         return self._open_reader(reader, fi.FileChoice(), ask=True,
                                  keep_boxes=False)
+
+    # --- (0.26.0) images that reach the window another way ------------------
+    # A colleague dragged an .ome.zarr onto the window: napari opened it
+    # with its own reader, so the panel never knew of it (no Levels, New
+    # region did nothing). Now a drop opens it here (_DropOpener), and an
+    # image napari opens itself (its File menu) is offered to the panel.
+
+    def open_dropped(self, paths: list[str]):
+        """Files or folders dropped onto the window: the first one opens
+        as with Open… (with "What to load")."""
+        log_file.note("Dropped onto the window: %s", ", ".join(paths)
+                      or "(nothing on this computer)")
+        if not paths:
+            self.status.setText("Only files and folders on this computer "
+                                "can be opened.")
+            return
+        if self._crop_running():
+            return
+        self.open_image(paths[0], ask=True)
+        if len(paths) > 1:
+            self.status.setText(
+                f"{len(paths)} items were dropped: only the first one, "
+                f"{Path(paths[0]).name}, was opened.")
+
+    def _napari_layer_added(self, event):
+        """A layer napari read from a file or a sample (its File menu, or
+        a drop napari got before this window could take it). The panel's
+        own layers come from no reader (their source is empty)."""
+        layer = event.value
+        source = getattr(layer, "source", None)
+        if source is None or (source.path is None
+                              and source.reader_plugin is None
+                              and source.sample is None):
+            return
+        log_file.note("napari added the layer %r (%s) from %s (reader: %s)",
+                      layer.name, type(layer).__name__,
+                      source.path or f"sample {source.sample}",
+                      source.reader_plugin)
+        if not isinstance(layer, napari.layers.Image):
+            return
+        first = not self._napari_layers
+        self._napari_layers.append(layer)
+        if first:              # once for all the layers of one opening
+            QTimer.singleShot(0, self._offer_napari_layers)
+
+    def _offer_napari_layers(self):
+        """Offer the image napari opened to the panel (see open_layers)."""
+        layers = [layer for layer in self._napari_layers
+                  if layer in self.viewer.layers]
+        self._napari_layers = []
+        if not layers:
+            return
+        names = ", ".join(layer.name for layer in layers)
+        log_file.note("napari opened layers itself: %s", names)
+        self.open_layers(
+            layers, keep=True,
+            intro=f"napari opened {names} itself, so Volume Cropper's panel "
+            "can't work with it: no Levels, crop regions or crops. To open "
+            "images, use Open… or drop them onto this window.")
 
     def _open_reader(self, reader, choice: fi.FileChoice, ask: bool,
                      keep_boxes: bool) -> bool:
@@ -1654,6 +1691,8 @@ class CropWidget(QWidget):
 
     def _load(self, image, choice: LoadChoice, keep_boxes: bool):
         """Show an image (or the open one again) as chosen."""
+        # (0.26.0) in the log: "Opening" without "Opened" = stopped here
+        log_file.note("Opening %s (%s)", image.path, _choice_summary(choice))
         region = ov.loaded_region(image, choice.ranges)
         selected = self._selected()
         old = self.image
@@ -1717,7 +1756,12 @@ class CropWidget(QWidget):
         self._refresh(select=selected if keep_boxes else None)
         # After Qt has laid out the new controls, so the width is right.
         guard_wheel(self)        # (also the controls made for this image)
+        watch_drops(self)        # (0.26.0; also the controls made for it)
         QTimer.singleShot(0, self._fit_panel_width)
+        # (every line of the summary ends with a full stop, so a space is
+        # enough to join them)
+        log_file.note("Opened %s: %s", image.path,
+                      self.image_info.text().replace("\n", " "))
 
     def _show_flat(self):
         """A 2D image (one plane, 0.12.0): only XY is shown, so the 3D view
@@ -1731,7 +1775,17 @@ class CropWidget(QWidget):
             for widget in widgets:
                 widget.setEnabled(False)
             self.show_3d_check.setToolTip("A 2D image has no 3D view.")
+            # (0.26.0, the user's wish) no crosshairs either: the tick box
+            # keeps its state for the next 3D image, greyed out meanwhile
+            self.crosshairs_check.setEnabled(False)
+            self.crosshairs_check.setToolTip(
+                "A 2D image shows only the XY view, so there are no other "
+                "views' planes to mark.")
         else:
+            self.crosshairs_check.setEnabled(True)
+            self.crosshairs_check.setToolTip(
+                "The coloured lines in the 2D views that show where the other "
+                "views' planes are (in 3D: 'slice planes').")
             self.show_3d_check.setEnabled(True)
             self.projection_combo.setEnabled(True)
             self.planes_check.setEnabled(True)
@@ -2898,8 +2952,6 @@ class CropWidget(QWidget):
         for spins in self.range_spins.values():
             for spin in spins:
                 spin.setEnabled(has_box)
-        if self.t_step_spin is not None:
-            self.t_step_spin.setEnabled(has_box)
         self.margin_spin.setEnabled(has_box and (
             bool(self.boxes[i].outlines)
             or bool(self.boxes[i].timed_outlines)))
@@ -2914,18 +2966,10 @@ class CropWidget(QWidget):
         # (0.17.0) a moving region: where it is at the timepoint shown
         shown = self._shown_ranges(box)
         for axis, spins in self.range_spins.items():
-            values = shown[axis]
-            if self._is_time(axis):         # timepoint numbers, not times
-                values = self._t_numbers(axis, *values)
-            for spin, value in zip(spins, values):
+            for spin, value in zip(spins, shown[axis]):
                 spin.blockSignals(True)     # don't trigger _on_spin_changed
                 spin.setValue(value)
                 spin.blockSignals(False)
-        self._show_t_times()
-        if self.t_step_spin is not None:
-            self.t_step_spin.blockSignals(True)
-            self.t_step_spin.setValue(box.t_step)
-            self.t_step_spin.blockSignals(False)
         # (0.24.0) only the warnings of the summary, when there are any
         warnings = [line for line in self.plan_summary().splitlines()
                     if line.startswith("Problem:") or "⚠" in line]
@@ -3062,10 +3106,7 @@ class CropWidget(QWidget):
         shown = self._shown_ranges(box)
         changed = {}
         for axis, (start, stop) in self.range_spins.items():
-            if self._is_time(axis):     # numbers -> times (frame centres)
-                box.ranges[axis] = (self._t_time(axis, start.value()),
-                                    self._t_time(axis, stop.value()))
-            elif not box.track:
+            if not box.track:
                 box.ranges[axis] = (start.value(), stop.value())
             else:
                 # (0.17.0) a moving region, edited where it is at the
@@ -3087,11 +3128,7 @@ class CropWidget(QWidget):
     def _set_from_cursor(self, axis: str, which: int):
         """Set the box start (0) or stop (1) to the crosshair position."""
         if self._selected() >= 0 and axis in self.ortho.cursor:
-            value = self.ortho.cursor[axis]
-            if self._is_time(axis):     # the timepoint shown
-                first, interval, _ = self._t_frames(axis)
-                value = int(round((value - first) / interval)) + 1
-            self.range_spins[axis][which].setValue(value)
+            self.range_spins[axis][which].setValue(self.ortho.cursor[axis])
 
     # --- saving and loading boxes -------------------------------------------
 
@@ -3198,7 +3235,9 @@ class CropWidget(QWidget):
         channels; the output folder last used in this window, else the one
         in Settings (Crop windows tab); the TIFF resolution and compression
         from Settings (a file's crops: compressed if the file is);
-        Overwrite off (the user's choice: always unticked at first).
+        Overwrite off (the user's choice: always unticked at first);
+        (0.26.0, the user's choice) for a time-lapse the Autocropper's
+        First and Last timepoint, every one.
         changes: CropRequest fields to set instead."""
         image, start = self.image, self._settings["crop_windows"]
         rows = {self.box_list.row(item)
@@ -3215,10 +3254,15 @@ class CropWidget(QWidget):
             level = (0 if start["tiff_level"] == "full" else
                      ov.level_for_voxel(image, float(start["tiff_voxel"])))
             compress = bool(self._settings.get("compress_tiffs", False))
+        searched = self.object_group.timepoints
+        timepoints = None
+        if searched.is_time_lapse():
+            first, last, _ = searched.values()
+            timepoints = (first, last, 1)
         request = CropRequest(
             kind=kind, out_dir=self.output_folder or start["folder"],
             regions=sorted(rows), whole=kind == TIFF and not self.boxes,
-            tiff_level=level, compress=compress)
+            tiff_level=level, compress=compress, timepoints=timepoints)
         return dataclasses.replace(request, **changes)
 
     def _whole_box(self) -> vc.CropBox:
@@ -3244,10 +3288,10 @@ class CropWidget(QWidget):
 
     def crop_items(self, request: CropRequest) -> list[CropItem]:
         """(0.24.0) Each crop a request makes, planned: a copy of each
-        region (and of the whole image first) with the run's channels, its
-        plan, the bytes it writes and its voxels, or why it cannot be
-        cropped. An OME-Zarr crop counts all its levels; a TIFF one level
-        (a file's crop: full resolution)."""
+        region (and of the whole image first) with the run's channels (and,
+        0.26.0, its timepoints), its plan, the bytes it writes and its
+        voxels, or why it cannot be cropped. An OME-Zarr crop counts all
+        its levels; a TIFF one level (a file's crop: full resolution)."""
         image = self.image
         dtype = image.levels[0].array.dtype
         tiff = request.kind == TIFF and not image.in_memory
@@ -3259,10 +3303,20 @@ class CropWidget(QWidget):
         for i in request.regions:
             entries.append((i, self.boxes[i].name,
                             copy.deepcopy(self.boxes[i])))
+        axis = self._time_axis()
         items = []
         for index, name, box in entries:
             box.channels = (None if request.channels is None
                             else list(request.channels))
+            if request.timepoints is not None and axis is not None:
+                # (0.26.0) the same timepoints for every region, as times
+                # (frame centres), as box.ranges holds them; a moving
+                # region stays where its object was found first or last
+                # outside the timepoints it was fitted on (core.track_shift)
+                first, last, every = request.timepoints
+                box.ranges[axis] = (self._t_time(axis, first),
+                                    self._t_time(axis, last))
+                box.t_step = max(int(every), 1)
             item = CropItem(index, name, box)
             items.append(item)
             try:
@@ -3436,6 +3490,9 @@ class CropWidget(QWidget):
              f"Cropping {n} region{'s' * (n != 1)}, ")
             + f"{vc.format_bytes(total)} uncompressed …")
         self._crop_started = time.time()
+        log_file.note("Crop started: %d region(s) of %s into %s (%s)", n,
+                      image.path, out_dir,
+                      "TIFF only" if tiff_only else "OME-Zarr")
         self._worker.start()
         return True
 
@@ -3541,6 +3598,7 @@ class CropWidget(QWidget):
                 failed_tiffs.append(f"{result.tiff.name}: "
                                     + "; ".join(result.tiff_problems[:3]))
         self.status.setText("Done.\n" + "\n".join(lines))
+        log_file.note("Crop done:\n%s", "\n".join(lines))
         if failed:
             QMessageBox.warning(
                 self, "Check failed",
@@ -3557,6 +3615,8 @@ class CropWidget(QWidget):
                 + "\n\n".join(failed_tiffs[:10]))
 
     def _on_crop_error(self, err: Exception):
+        log_file.LOGGER.error("Crop stopped: %s: %s", type(err).__name__, err,
+                              exc_info=(type(err), err, err.__traceback__))
         if isinstance(err, vc.CropCancelled):
             self.status.setText(
                 f"{err} Crop it again with 'Overwrite earlier crops' to "
@@ -3742,8 +3802,10 @@ class SettingsDialog(QDialog):
             "draw on."))
         inner.addWidget(self._check(
             values, "show_ranges", "Show the Ranges part (Crop regions)",
-            "Fields to type a region's start and stop on each axis."))
+            "Fields to type a region's start and stop along z, y and x "
+            "(timepoints: in the Autocropper and the crop windows)."))
         column.addWidget(group)
+        column.addWidget(self._log_group(values))           # (0.26.0)
         group = QGroupBox("Parts open (they also remember being opened or "
                           "closed)")
         inner = QVBoxLayout(group)
@@ -3756,6 +3818,31 @@ class SettingsDialog(QDialog):
         column.addWidget(group)
         column.addStretch()
         return tab
+
+    def _log_group(self, values: dict) -> QGroupBox:
+        """(0.26.0, the user's wish) The log file for problem reports (see
+        log_file.py): kept from OK on, also in later sessions."""
+        group = QGroupBox("Problem reports")
+        inner = QVBoxLayout(group)
+        inner.addWidget(self._check(
+            values, "log_file", "Keep a log file",
+            "Writes what the tool does, its messages and errors, and the "
+            "versions in use into a file, to attach to a problem report."))
+        path = log_file.current_path() or log_file.default_path()
+        where = _label(f"The log: {path}. It names your files and folders: "
+                       "look through it before sharing it.")
+        where.setTextFormat(Qt.TextFormat.PlainText)   # (a path, as it is)
+        where.setStyleSheet("color: gray;")
+        inner.addWidget(where)
+        row = QHBoxLayout()
+        show = _button("Show the log's folder",
+                       lambda: _show_folder(path.parent))
+        show.setToolTip("Opens the folder with the log file (and the "
+                        "settings) in the file manager.")
+        row.addWidget(show)
+        row.addStretch()
+        inner.addLayout(row)
+        return group
 
     def _show_cache(self):
         self.cache_info.setText(
@@ -4068,6 +4155,51 @@ class _LoadingNotice(QFrame):
         self.show()
         self.raise_()
         self.repaint()
+
+
+class _DropOpener(QObject):
+    """(0.26.0) Files dropped onto a Volume Cropper window open in the
+    tool (CropWidget.open_dropped). Installed on every widget of the
+    window that accepts drops (see watch_drops), which would otherwise take
+    the drop: napari's would open the file with napari's own reader.
+    Other drags (no files, e.g. napari's layer list being reordered) pass
+    on as before."""
+
+    def __init__(self, widget: "CropWidget"):
+        super().__init__(widget)            # deleted with the panel
+        self.widget = widget
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind not in (QEvent.Type.DragEnter, QEvent.Type.DragMove,
+                        QEvent.Type.Drop):
+            return False
+        mime = event.mimeData()
+        if mime is None or not mime.hasUrls():
+            return False
+        event.acceptProposedAction()
+        if kind == QEvent.Type.Drop:
+            paths = [url.toLocalFile() for url in mime.urls()
+                     if url.isLocalFile()]
+            # opened once the drop has ended: a dialog ("What to load")
+            # opened during the drop would keep the file manager waiting
+            # (on a Mac, Finder) until it is closed
+            QTimer.singleShot(0, lambda: self.widget.open_dropped(paths))
+        return True
+
+
+def _show_folder(folder: Path):
+    """Open a folder in the system's file manager (Explorer, Finder ...)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+
+def _choice_summary(choice) -> str:
+    """What "What to load" chose, in a few words (for the log)."""
+    fields = getattr(choice, "__dataclass_fields__", None)
+    if not fields:
+        return type(choice).__name__
+    return ", ".join(f"{name}={getattr(choice, name)!r}" for name in fields)
 
 
 class _WheelGuard(QObject):
@@ -4521,8 +4653,33 @@ def attach_panel(viewer) -> CropWidget:
     widget.memory_bar = MemoryBar()
     column.addWidget(widget.memory_bar)
     widget.ortho.add_side_panel(side)
+    # (0.26.0) files dropped anywhere on the window open here, not in
+    # napari's reader (see watch_drops)
+    widget._drop_opener = _DropOpener(widget)
+    watch_drops(widget)
+    viewer.layers.events.inserted.connect(widget._napari_layer_added)
     keep_window(viewer, widget)
     return widget
+
+
+def watch_drops(widget: CropWidget):
+    """(0.26.0) Give every widget of the panel's window that accepts drops
+    the drop opener (_DropOpener). Qt hands a drop to the widget under the
+    pointer that accepts drops, so a list of chosen widgets misses some:
+    0.26.0's first version watched the four views' napari widgets, but over
+    an empty XY view napari shows its welcome screen ("Drag image(s) here
+    to open"), a widget of its own that takes drops and passes them to
+    napari's reader (the user's report of 2026-12-15). Called when the
+    window is made and after each image opens (its new controls); a widget
+    that has the filter already keeps it once (Qt does not add it twice)."""
+    if widget._drop_opener is None:         # (a panel outside a window)
+        return
+    window = widget.viewer.window._qt_window
+    window.setAcceptDrops(True)             # drops anywhere on the window
+    for target in (window, *window.findChildren(QWidget),
+                   *widget.ortho._qt_viewers.values()):
+        if target is window or target.acceptDrops():
+            target.installEventFilter(widget._drop_opener)
 
 
 def keep_window(viewer, widget: CropWidget):
@@ -4588,7 +4745,16 @@ def main(argv: list[str] | None = None):
         "--channels", help="channels to show at first, e.g. 0 or 0,2 (ticked "
         "in the 'What to load' dialog; the others are not read until shown; "
         "default: all)")
+    parser.add_argument(                                  # (0.26.0)
+        "--log", action="store_true",
+        help="keep a log file for a problem report, for this session (in "
+        "the folder of your settings, ~/.volume_cropper; Settings can "
+        "keep one always)")
+    parser.add_argument("--version", action="version",
+                        version=f"Volume Cropper {vc.__version__}")
     args = parser.parse_args(argv)
+    if args.log:
+        print(f"Log file: {log_file.start()}")
     channels = None
     if args.channels:
         try:

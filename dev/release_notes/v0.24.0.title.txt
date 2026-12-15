@@ -1,0 +1,1 @@
+Volume Cropper 0.24.0 (beta): a tidier window, crop windows, editing in 2D

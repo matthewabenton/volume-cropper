@@ -8,6 +8,10 @@ and save as TIFF…"; each opens one of these windows, with:
 - the channels, all ticked at first: the same channels for every region
   of the run (until 0.23 each region kept its own; the library, the
   notebook and the command line still do);
+- (0.26.0, the user's layout of 2026-12-14) for a time-lapse, the
+  timepoints: First, Last and Every, likewise the same for every region of
+  the run (until then each region kept its own, set in the panel), at
+  first the Autocropper's First and Last, every one;
 - the crop regions, one tick each with its size, Select all / Select
   none; the TIFF window also lists the whole image (the part loaded),
   ticked when there is no region (item 6);
@@ -32,6 +36,7 @@ from qtpy.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
                             QListWidgetItem, QPushButton, QVBoxLayout)
 
 from volume_cropper import core as vc
+from volume_cropper import timepoints as tp
 # (0.23.0) plain-text labels; names from files are shown as they are
 from volume_cropper.qt_text import QLabel
 
@@ -53,6 +58,9 @@ class CropRequest:
     tiff_level: the level a TIFF is saved at (0 = full resolution); None
         for an image file read into memory, whose crop is itself the TIFF.
     compress: zstd for the TIFFs.
+    timepoints: (0.26.0) (first, last, every) for every crop of the run,
+        timepoint numbers (1 = the image's first); None = each region's
+        own (and for an image that is not a time-lapse).
     """
 
     kind: str
@@ -63,6 +71,7 @@ class CropRequest:
     overwrite: bool = False
     tiff_level: int | None = 0
     compress: bool = False
+    timepoints: tuple[int, int, int] | None = None
 
 
 @dataclass
@@ -127,6 +136,18 @@ class CropWindow(QDialog):
                 row.addWidget(check)
                 self.channel_checks.append(check)
             row.addStretch()
+            layout.addWidget(group)
+
+        # (0.26.0) the timepoints every crop of the run keeps
+        self.timepoints = None
+        axis = panel._time_axis()
+        if axis is not None and tp.frames(image, axis)[2] > 1:
+            group = QGroupBox("Timepoints")
+            inner = QVBoxLayout(group)
+            self.timepoints = tp.TimepointsBox("kept")
+            self.timepoints.set_image(image, axis, request.timepoints)
+            self.timepoints.changed.connect(self._refresh_items)
+            inner.addWidget(self.timepoints)
             layout.addWidget(group)
 
         group = QGroupBox("Crop regions")
@@ -225,13 +246,15 @@ class CropWindow(QDialog):
                         if self.level_combo is not None
                         else None if self.panel.image.in_memory else 0),
             compress=(self.compress_check is not None
-                      and self.compress_check.isChecked()))
+                      and self.compress_check.isChecked()),
+            timepoints=(self.timepoints.values()
+                        if self.timepoints is not None else None))
 
     # --- the list and the total -----------------------------------------------
 
     def _refresh_items(self):
-        """Plan every crop the window offers again (the channels or the
-        resolution changed), keeping what is ticked."""
+        """Plan every crop the window offers again (the channels, the
+        timepoints or the resolution changed), keeping what is ticked."""
         if self.region_list.count():
             self._ticked = set(self.ticked())
         everything = self.request()

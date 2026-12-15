@@ -34,7 +34,8 @@ synthetic and real lightsheet data, on Windows, macOS and Linux,
 alongside about 300 automated tests) and took care that it relies only on
 established, widely used open-source packages. I do not, however,
 understand the code base myself. Feedback is very welcome: please open an
-[issue](https://github.com/matthewabenton/volume-cropper/issues).
+[issue](https://github.com/matthewabenton/volume-cropper/issues) (the
+guide's *Getting help* says how to add a log file).
 
 ## Features
 
@@ -93,7 +94,7 @@ once.
 
 If you have never used conda or a terminal before, follow the four steps
 below exactly. The user guide,
-[USER_GUIDE_0250.pdf](docs/USER_GUIDE_0250.pdf), has the same steps with
+[USER_GUIDE_0260.pdf](docs/USER_GUIDE_0260.pdf), has the same steps with
 more detail.
 
 ### Step 1: install conda (once)
@@ -164,8 +165,9 @@ Wait until it says `done`. You now have the environment `volume_cropper`.
 The window's title shows the version. To open an image straight away, add
 its path after the command (`bash <tool folder>/volume_cropper.sh
 <image>.zarr`), or on Windows drop the `.zarr` folder onto
-`volume_cropper.bat`. You never need to activate the environment to start
-the tool: the launchers do it.
+`volume_cropper.bat`. Once the window is open, you can also drop an image
+onto it. You never need to activate the environment to start the tool:
+the launchers do it.
 
 **Remote Linux desktops:** the launcher chooses how napari draws (with the
 desktop's graphics card through VirtualGL, or on the processor through
@@ -275,7 +277,7 @@ crop image layers that napari opened with another plugin's reader.
 
 ## Documentation
 
-- [USER_GUIDE_0250.pdf](docs/USER_GUIDE_0250.pdf): the user guide, from
+- [USER_GUIDE_0260.pdf](docs/USER_GUIDE_0260.pdf): the user guide, from
   installing to every part of the window, time-lapses, the Autocropper,
   large crops and what to do when something goes wrong.
 - [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf): what is new in each version,

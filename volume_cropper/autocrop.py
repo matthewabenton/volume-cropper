@@ -94,7 +94,9 @@ class ObjectBox:
              regions keep them). Empty if the object was found at no
              timepoint.
     level:   the pyramid level searched.
-    times:   the timepoint indices searched (one entry, None, without t).
+    times:   the timepoint indices searched (one entry, None, without t);
+             with t_step (0.26.0) every n-th of the t range, from its first.
+    t_step:  (0.26.0) the step between the timepoints searched (1 = all).
     found:   per timepoint searched: the object's box before the margin
              ({axis: (start, stop)}), or None where none was found.
     thresholds, voxels: per timepoint searched (None where not found).
@@ -112,6 +114,7 @@ class ObjectBox:
     voxels: list = field(default_factory=list)
     contrasts: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    t_step: int = 1                                    # (0.26.0)
     # spatial axes along which the object reaches the edge of the area
     # searched, inside the image (it may be cut there), or the image's own
     # edge (0.16.0)
@@ -484,6 +487,11 @@ class SearchVolume:
         have = [a for a in self.axes if a != depth]
         if have != list(plane):
             section = section.T
+        # (0.25.1) a slice one voxel thin (the XZ and YZ views of a 2D
+        # image, or of a search one plane deep) has no outline to draw:
+        # find_contours refuses anything smaller than 2 x 2
+        if min(section.shape) < 2:
+            return []
         v, h = plane
         # only outer edges (the user's wish: no holes): dim patches inside
         # an object count as above the threshold, as Fiji's Fill Holes
@@ -608,6 +616,13 @@ def _object_in(volume, method, smooth, grow, seed, follow,
     return slices, threshold, int(grown.sum()), contrast, grown, level
 
 
+def _nearest_position(times: list, k: int) -> int:
+    """(0.26.0) The position in `times` (timepoint indices searched, maybe
+    every n-th) of the one nearest timepoint k (the first or last for a
+    k outside them)."""
+    return min(range(len(times)), key=lambda p: abs(times[p] - k))
+
+
 def find_object(image: vc.OmeZarrImage, channel: int | None = None, *,
                 region: dict | None = None, level: int | None = None,
                 method: str = "otsu", margin: float = 0.0,
@@ -617,7 +632,8 @@ def find_object(image: vc.OmeZarrImage, channel: int | None = None, *,
                 progress: Callable[[float, int], None] | None = None,
                 cancel: Callable[[], bool] | None = None,
                 threshold: float | None = None,
-                seed_mode: str = "stable") -> ObjectBox:
+                seed_mode: str = "stable",
+                t_step: int = 1) -> ObjectBox:
     """Find the bright object and the crop region around it (see the
     module's description).
 
@@ -657,6 +673,11 @@ def find_object(image: vc.OmeZarrImage, channel: int | None = None, *,
              seed's).
     seed_mode (0.18.0): see _seed_threshold ("stable", "brightest",
              "whole").
+    t_step (0.26.0): search every n-th timepoint of the region's t range,
+             from its first (1 = all), e.g. a crop region's own "every n"
+             (CropBox.t_step): faster; a moving object is then followed
+             from one searched timepoint to the next. A seed's timepoint
+             counts as the nearest one searched.
     """
     if method not in METHODS:
         raise ValueError(f"method must be one of {METHODS}, not {method!r}")
@@ -690,10 +711,12 @@ def find_object(image: vc.OmeZarrImage, channel: int | None = None, *,
             raise ValueError(f"No channel {channel}.")
     t_axis = vc.time_axis(image)
     t_name = names[t_axis] if t_axis is not None else None
-    times = list(range(*idx[t_name])) if t_name else [None]
+    t_step = max(int(t_step), 1) if t_name else 1
+    times = list(range(*idx[t_name], t_step)) if t_name else [None]
     n_t = len(times)
     result = ObjectBox(level=level, method=method, margin=float(margin),
-                       times=times, seed_mode=seed_mode, own_threshold=own)
+                       times=times, seed_mode=seed_mode, own_threshold=own,
+                       t_step=t_step)
     result.search = {a: idx[a] for a in space}
     # The order of the timepoints: in order; with a seed, from the seed's
     # outwards (forwards, then backwards), each following its neighbour.
@@ -703,7 +726,7 @@ def find_object(image: vc.OmeZarrImage, channel: int | None = None, *,
         if t_name and seed.get(t_name) is not None:
             k = round((seed[t_name] - level0.translation[t_axis])
                       / level0.scale[t_axis])
-            start = min(max(k - idx[t_name][0], 0), n_t - 1)
+            start = _nearest_position(times, k)
     order = [start] + list(range(start + 1, n_t)) \
         + list(range(start - 1, -1, -1))
     per_t = [(None, None, None, 0.0)] * n_t   # (box, threshold, size, contrast)
@@ -1124,7 +1147,7 @@ def split_objects(image: vc.OmeZarrImage, channel: int | None,
             return None
         k = round((value - level0.translation[t_axis])
                   / level0.scale[t_axis])
-        return min(max(k - times[0], 0), n_t - 1)
+        return _nearest_position(times, k)     # (0.26.0: maybe every n-th)
 
     seed_pos = [position_of(seed.get(t_name)) if t_name else None
                 for seed in seeds]
@@ -1136,7 +1159,8 @@ def split_objects(image: vc.OmeZarrImage, channel: int | None,
     for _ in seeds:
         part = ObjectBox(level=level, method=first.method,
                          margin=first.margin, times=list(times),
-                         seed_mode=first.seed_mode, own_threshold=own)
+                         seed_mode=first.seed_mode, own_threshold=own,
+                         t_step=first.t_step)
         part.search = dict(search)
         out.append(part)
     per_t = [[(None, None, None, 0.0)] * n_t for _ in seeds]
@@ -1543,9 +1567,11 @@ def describe(result: ObjectBox, image: vc.OmeZarrImage) -> str:
         how = f"your own threshold, {result.own_threshold:.4g}"
     else:
         how = f"{METHOD_NAMES[result.method]} threshold"
+    searched = (f" searched (every {result.t_step})"     # (0.26.0)
+                if result.t_step > 1 else "")
     lines = [f"Found the object at {result.n_found} of {len(result.times)} "
-             f"timepoint(s), at level {result.level} ({how}), margin "
-             f"{result.margin:g} {unit}:"]
+             f"timepoint(s){searched}, at level {result.level} ({how}), "
+             f"margin {result.margin:g} {unit}:"]
     for axis in spatial_axes(image):
         low, high = result.ranges[axis]
         lines.append(f"  {axis}: {low:.1f}–{high:.1f} {unit} "
