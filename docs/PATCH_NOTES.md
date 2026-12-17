@@ -1,11 +1,32 @@
 ---
-title: "Volume Cropper 0.26.0"
-subtitle: "Patch notes: what is new since 0.8.1 (beta, 15 December 2026)"
+title: "Volume Cropper 0.26.1"
+subtitle: "Patch notes: what is new since 0.8.1 (beta, 17 December 2026)"
 lang: en
 ---
 
 Everything here is explained in the user guide (`USER_GUIDE_<version>.pdf`). The
 full technical list is in `CHANGELOG.md`.
+
+# 0.26.1 (17 December 2026): a clearer memory line
+
+## Small changes
+
+- **The memory line is one line:** how much memory Volume Cropper uses,
+  and how full its memory cache is, for example "Memory used: 2.0 GB
+  (cache 40 % full)". The computer's free memory is no longer shown.
+  *Settings* (tab *Window*) also shows how full the cache is, next to its
+  size.
+- **The memory line stands out:** it sits on a lighter strip, so that it
+  is easier to see and clearly not part of the panel, which scrolls while
+  the line stays. Same place and size as before.
+
+## Bug fixes
+
+- **The cache could look larger than the memory used,** for example
+  "Memory used: 2.0 GB (cache 4.0 GB of 4.0 GB)". napari counts some data
+  more than once (as read from the file, and again as a view uses it), so
+  its GB figure was 2 to 3 times the memory the cache really takes. The
+  line now shows how full the cache is instead.
 
 # 0.26.0 (15 December 2026): timepoints in the Autocropper and the crop windows, dropped images, a log file
 

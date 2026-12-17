@@ -83,8 +83,8 @@ win.resize(1700, 1050)
 # (0.25.0) the memory line shows the guide's example numbers, never this
 # computer's (the guide says nothing about the computer it was made on)
 w.memory_bar.timer.stop()
-w.memory_bar.label.setText("Memory used: 2.0 GB (cache 1.5 GB of 4.0 GB)\n"
-                           "Computer: 10.0 GB of 16.0 GB free")
+# (0.26.1) one line, the cache as a share (as in USER_GUIDE.md)
+w.memory_bar.label.setText("Memory used: 2.0 GB (cache 40 % full)")
 pump(1)
 
 
@@ -201,10 +201,13 @@ if not HAS_WAND and hasattr(w, "levels"):
             label.setText("The log: <your home folder>/.volume_cropper/"
                           "volume_cropper.log. It names your files and "
                           "folders: look through it before sharing it.")
-    # a neutral 4 GB, as in main_window.jpg (napari's default is a quarter
-    # of this computer's memory); applied only on OK, and the dialog is
-    # cancelled below, so the user's setting stays
+    # a neutral 4 GB (napari's default is a quarter of this computer's
+    # memory); applied only on OK, and the dialog is cancelled below, so
+    # the user's setting stays. (0.26.1) How full: the guide's example,
+    # as on the memory line (its timer stopped, so it stays)
     dialog.cache_spin.setValue(4.0)
+    dialog._cache_timer.stop()
+    dialog.cache_info.setText("40 % full")
     dialog.show()
     pump(1)
     save(dialog.grab(), "settings.png", width=1100)

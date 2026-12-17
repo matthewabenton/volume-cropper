@@ -89,6 +89,8 @@ from volume_cropper.crop_window import (TIFF, WHOLE, ZARR, CropItem,
 from volume_cropper.levels_panel import LevelsPanel
 from volume_cropper.load_dialog import FileLoadDialog, LoadChoice, LoadDialog
 from volume_cropper.memory_bar import MemoryBar      # (0.25.0)
+from volume_cropper.memory_bar import cache_fill     # (0.26.1)
+from volume_cropper.memory_bar import strip_color    # (0.26.1)
 from volume_cropper import timepoints as tp          # (0.26.0)
 
 try:                       # to show how much opening read (napari needs it)
@@ -3743,7 +3745,7 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        # the memory cache's "used" figure kept fresh while the dialog is open
+        # how full the memory cache is, kept fresh while the dialog is open
         self._cache_timer = QTimer(self)
         self._cache_timer.setInterval(2000)
         self._cache_timer.timeout.connect(self._show_cache)
@@ -3845,8 +3847,9 @@ class SettingsDialog(QDialog):
         return group
 
     def _show_cache(self):
-        self.cache_info.setText(
-            f"{vc.format_bytes(_dask_cache().total_bytes)} used")
+        # (0.26.1) how full, not GB: napari's byte count holds the same
+        # memory several times (memory_bar's docstring)
+        self.cache_info.setText(cache_fill())
 
     def _clear_cache(self):
         _dask_cache().clear()
@@ -4650,7 +4653,9 @@ def attach_panel(viewer) -> CropWidget:
     column.setContentsMargins(0, 0, 0, 0)
     column.setSpacing(0)
     column.addWidget(scroll, 1)
-    widget.memory_bar = MemoryBar()
+    # (0.26.1, the user's wish) on a background of its own, napari's
+    # lighter panel colour, so that it reads as a separate strip
+    widget.memory_bar = MemoryBar(background=strip_color(viewer))
     column.addWidget(widget.memory_bar)
     widget.ortho.add_side_panel(side)
     # (0.26.0) files dropped anywhere on the window open here, not in

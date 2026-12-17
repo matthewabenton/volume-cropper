@@ -405,9 +405,12 @@ def test_settings_dialog_gives_back_the_choices():
         assert values["crop_windows"] == {"folder": "/data/crops",
                                           "tiff_level": "size",
                                           "tiff_voxel": 3.5}
-        # (0.24.0) the memory cache's "used" figure and Clear cache
-        assert dialog.cache_info.text().endswith("used")
+        # (0.24.0) the memory cache's figure and Clear cache; (0.26.1) how
+        # full it is, not GB
+        text = dialog.cache_info.text()
+        assert text in ("off", "empty", "full") or text.endswith(" % full")
         dialog._clear_cache()
+        assert dialog.cache_info.text() in ("off", "empty")
         assert crop_gui._dask_cache().total_bytes == 0
         dialog.deleteLater()
 

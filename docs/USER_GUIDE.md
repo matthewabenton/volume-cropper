@@ -1,9 +1,9 @@
 ---
 title: "Volume Cropper"
-subtitle: "User guide, version 0.26.0 (beta)"
+subtitle: "User guide, version 0.26.1 (beta)"
 author: "Designed and tested by Matthew Benton (EMBL). The code and this guide
   were written entirely by Claude Opus 5.5 (Anthropic), effort level “xhigh”,
-  in Claude Code for Visual Studio Code, 21 October to 15 December 2026."
+  in Claude Code for Visual Studio Code, 21 October to 16 December 2026."
 lang: en
 ---
 
@@ -516,18 +516,23 @@ lines show where the other views' planes cut it.
   when it is not level 0; over a projection they are the projected values.
   Its right side lists the keys for drawing (point at it for the whole
   list in a narrow window).
-- **The memory line** (under the panel, always in sight), like the memory
+- **The memory line** (the lighter strip under the panel; it stays in
+  sight when the panel scrolls), like the memory
   figure in Fiji's status bar: how much memory Volume Cropper uses (all its
-  windows together), how much of that is the *memory cache* (see *Seeing
-  the data*), and how much the computer still has free; for example
-  "Memory used: 2.0 GB (cache 1.5 GB of 4.0 GB)" and "Computer: 10.0 GB of
-  16.0 GB free". The numbers are read every 2 seconds. **Free memory**
-  empties the cache and frees memory no longer in use, like a click on
-  Fiji's status bar; for a few seconds the line then says how much was
-  freed. That is often less than the cache held, because much of the
-  cache is the same data the views still show, which stays in memory: to
-  free that too, switch off the 3D view or the channels you don't need
-  first. Data needed again are read again from the files.
+  windows together), and how full its *memory cache* is (see *Seeing the
+  data*); for example "Memory used: 2.0 GB (cache 40 % full)". The numbers
+  are read every 2 seconds. A full cache is normal: it never grows past
+  its size, and makes room for new data by dropping some it holds. The
+  cache is shown as a share of its size, not in GB: napari counts some
+  data more than once (as read from the file, and again as a view uses
+  it), so its own GB figure is larger than the memory the cache really
+  takes. **Free memory** empties the cache and frees memory no longer in
+  use, like a click on Fiji's status bar; for a few seconds the line then
+  says how much was freed. That is often less than you might expect,
+  because much of the cache is the same data the views still show, which
+  stays in memory: to free that too, switch off the 3D view or the
+  channels you don't need first. Data needed again are read again from
+  the files.
 - **The panel** (right) has the parts *Image*, *View*, *Channels*, *Levels
   (histogram)*, *Crop regions*, *Autocropper (experimental)* and
   *Output*.
@@ -648,9 +653,11 @@ lines show where the other views' planes cut it.
   in memory up to this size, so showing a channel again, going back to a
   place or switching the 3D view on again reads nothing. Choose the size in
   GB (it is remembered; 0 switches the cache off); the line next to it
-  shows how much is used, and *Clear cache* frees it (the memory line under
-  the panel shows it too, with *Free memory*: see *The window*). A larger
-  cache helps most over a slow network.
+  shows how full it is, and *Clear cache* frees it (the memory line under
+  the panel shows it too, with *Free memory*: see *The window*). napari
+  counts some data more than once, so the memory a full cache really takes
+  is usually less than this size. A larger cache helps most over a slow
+  network.
 - **Show: crosshairs, crop regions, × marks.** Untick to hide the
   crosshair lines, the crop regions in all views, or the × marks of the
   selected region (see *Lines in the 2D views*), when the views get

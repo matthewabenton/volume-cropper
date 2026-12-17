@@ -1,6 +1,6 @@
 ---
-title: "Volume Cropper 0.26.0"
-subtitle: "What has not been tested yet (15 December 2026)"
+title: "Volume Cropper 0.26.1"
+subtitle: "What has not been tested yet (17 December 2026)"
 lang: en
 ---
 
@@ -27,8 +27,8 @@ issue on the tool's GitHub page), also when it worked.
 - **The memory line (0.25.0):** measured on Windows only. On Linux
   (e.g. remote desktops) and a Mac, *Memory used* is the program's
   resident memory, as `top` shows it; not yet compared there.
-- **Python 3.12 and 3.13** (the environment installs 3.14): all 339
-  automatic tests of 0.26.0 passed under both (15 December 2026), with
+- **Python 3.12 and 3.13** (the environment installs 3.14): all 341
+  automatic tests of 0.26.1 passed under both (17 December 2026), with
   the same package versions, on Windows only. The window was tried
   briefly under both with 0.23.6, not yet with 0.24.0 or later.
 

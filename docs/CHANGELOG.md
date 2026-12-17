@@ -3,6 +3,49 @@
 The crop code's version is recorded in each crop's provenance
 (`crop_provenance` in its `zarr.json`).
 
+## 0.26.1 (2026-12-17, beta)
+
+The memory line (the user's question and wishes of 2026-12-15).
+
+- **Cache as a share** (`memory_bar.py`): the line showed napari's cache
+  in GB ("cache X GB of Y GB"), and the user saw it larger than "Memory
+  used", while the program's private memory (psutil `private`, all it
+  holds wherever Windows keeps it) was below the cache figure too. napari's
+  cache (cachey, via `dask.cache.Cache`) counts each task result's
+  `nbytes`, and many results are views of others: a chunk read by
+  `from-zarr`, the channel cut out of it (`getitem`), that with its axes
+  reordered (`transpose`, `OrthoViews._channel_array`). Measured in the
+  window on the embryo demo (`dev/cache_count_0_26_1_check.py`, following
+  each array's `.base` to the buffer it is cut from): 136.0 MB counted for 43.5 MB of
+  distinct buffers after opening, 312.2 MB for 119.5 MB after moving
+  through z, y and x (2.6 to 3.1 times). New `cache_fill()`: "off",
+  "empty", "N % full" (at least 1 % while anything is held) or "full"
+  (from 99.5 %); napari's size limit applies to the same count, so the
+  share is right. The line: "Memory used: 2.0 GB (cache 40 % full)";
+  after *Free memory*, "(freed X)" in place of the share for NOTE_S
+  seconds. The Settings dialog's cache figure (was "X used") shows the
+  same share.
+- **No second line:** the computer's free memory (`computer_text`) is
+  gone (the user: not needed). Tooltips of the line and *Free memory*
+  reworded ("what the views show stays" moved to the button's tooltip).
+- **A strip of its own** (the user, 2026-12-16: the line was hard to
+  see, and did not look like a separate part that always stays): the
+  `MemoryBar` has a background of napari's theme "foreground" colour
+  (`strip_color(viewer)`, #414851 in the dark theme, also the splitter
+  handles' colour; `WA_StyledBackground` and a `#memoryBar` selector, so
+  the label and button keep napari's style). Same place and height (30 px
+  with and without it, measured in the window). Chosen from mock-ups
+  (the status bar, a toolbar at the top of the panel, a titled panel, a
+  filling bar for the cache, an orange warning when the computer runs
+  short), none of which was taken. New test
+  `test_memory_line_has_its_own_background`.
+- **Tests:** `test_cache_share` (new; a stand-in cache), the line's
+  tests and `test_settings` changed for the share and the single line.
+- **Guide:** the memory line and *Memory cache* say what the share
+  means; pictures with the line (`main_window.jpg`,
+  `autocropper_moving.jpg`, `autocropper_split.jpg`) and `settings.png`
+  retaken; `guide_screenshots.py` sets "(cache 40 % full)" on both.
+
 ## 0.26.0 (2026-12-15, beta)
 
 Timepoints in the Autocropper and in the crop windows (the user's layout

@@ -94,7 +94,7 @@ once.
 
 If you have never used conda or a terminal before, follow the four steps
 below exactly. The user guide,
-[USER_GUIDE_0260.pdf](docs/USER_GUIDE_0260.pdf), has the same steps with
+[USER_GUIDE_0261.pdf](docs/USER_GUIDE_0261.pdf), has the same steps with
 more detail.
 
 ### Step 1: install conda (once)
@@ -277,7 +277,7 @@ crop image layers that napari opened with another plugin's reader.
 
 ## Documentation
 
-- [USER_GUIDE_0260.pdf](docs/USER_GUIDE_0260.pdf): the user guide, from
+- [USER_GUIDE_0261.pdf](docs/USER_GUIDE_0261.pdf): the user guide, from
   installing to every part of the window, time-lapses, the Autocropper,
   large crops and what to do when something goes wrong.
 - [PATCH_NOTES.pdf](docs/PATCH_NOTES.pdf): what is new in each version,

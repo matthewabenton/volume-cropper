@@ -1,0 +1,1 @@
+Volume Cropper 0.26.0 (beta): timepoints in the Autocropper and the crop windows, dropped images, a log file
